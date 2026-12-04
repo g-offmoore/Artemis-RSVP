@@ -11,6 +11,7 @@ import { EventCopiesService } from "./event-copies.service.js";
 import { EventTemplatesController } from "./event-templates.controller.js";
 import { ExportsController } from "./exports.controller.js";
 import { ExportsService } from "./exports.service.js";
+import { ScheduledPublishService } from "./scheduled-publish.service.js";
 import { WeeklyDigestService } from "./weekly-digest.service.js";
 import { WeeklyDigestsController } from "./weekly-digests.controller.js";
 import { EventSeriesController } from "./event-series.controller.js";
@@ -33,6 +34,7 @@ import { MessageJobWorkerService } from "./message-job-worker.service.js";
     EventDraftsService,
     EventCopiesService,
     ExportsService,
+    ScheduledPublishService,
     WeeklyDigestService,
   ],
   exports: [EventsService, DiscordEventPostService, DiscordRoleService, MessageJobsService, EventSeriesService],

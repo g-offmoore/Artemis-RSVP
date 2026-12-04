@@ -406,6 +406,12 @@ model Event {
   calendarSequence            Int                  @default(0)
   // K01: signup limit for events without table seating. Null = no limit.
   capacity                    Int?
+  // Q08: when a draft is published on its own. Cleared once the post is up
+  // (or the schedule is cancelled). Failures push it later with backoff.
+  publishAt                   DateTime?
+  publishScheduledBy          String?
+  publishAttempts             Int                  @default(0)
+  publishLastError            String?
   feedbackWindowHours         Int                  @default(72)
   assignmentNotifiedAt        DateTime?
   lockedAt                    DateTime?
@@ -443,6 +449,7 @@ model Event {
   @@unique([seriesId, occurrenceKey])
   @@index([guildId, startAt])
   @@index([status, startAt])
+  @@index([publishAt])
 }
 
 // TODO(product-feedback): Store configured per-system GM capacity defaults and

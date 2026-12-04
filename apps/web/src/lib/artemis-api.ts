@@ -47,6 +47,8 @@ export type EventSummary = {
   startAt: string;
   endAt: string;
   imageUrl?: string;
+  publishAt?: string | null;
+  publishLastError?: string | null;
   _count?: {
     participants: number;
     tables: number;

@@ -1154,3 +1154,45 @@ export async function removeWeeklyDigestAction(
   revalidatePath("/settings");
   return { ok: true, message: "Weekly digest removed." };
 }
+
+// ─── Q08: scheduled publish ─────────────────────────────────────────────────
+
+export async function schedulePublishAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  try {
+    const timeZone = valueOf(formData, "timezone") || defaultEventTimeZone;
+    const publishAt = parseEventDateTimeParts(valueOf(formData, "date"), valueOf(formData, "time"), timeZone);
+    await artemisApi(`/api/v1/events/${eventId}/publish-schedule`, {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: { publishAt: publishAt.toISOString(), actorDiscordId: session.discordUserId },
+    });
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath(`/events/${eventId}`);
+  return { ok: true, message: "Publish time saved." };
+}
+
+export async function unschedulePublishAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  try {
+    await artemisApi(`/api/v1/events/${eventId}/publish-schedule`, {
+      method: "DELETE",
+      guildId: session.activeGuildId,
+      body: { actorDiscordId: session.discordUserId },
+    });
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath(`/events/${eventId}`);
+  return { ok: true, message: "Automatic publish turned off." };
+}

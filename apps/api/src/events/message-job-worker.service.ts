@@ -21,6 +21,7 @@ import { EventsService } from "./events.service.js";
 import { EventSeriesService } from "./event-series.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
 import { WeeklyDigestService } from "./weekly-digest.service.js";
+import { ScheduledPublishService } from "./scheduled-publish.service.js";
 
 const JOB_NAME = "artemis.message-job-poll";
 
@@ -36,6 +37,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     private readonly series: EventSeriesService,
     private readonly discordRole: DiscordRoleService,
     private readonly digests: WeeklyDigestService,
+    private readonly scheduledPublish: ScheduledPublishService,
   ) {}
 
   async onModuleInit() {
@@ -106,6 +108,16 @@ export class MessageJobWorkerService implements OnModuleInit {
     await this.discordRole.retryFailedRolesAndThreads().catch((err) => {
       this.logger.warn({ err }, "Failed during auto-retry of event roles/threads");
     });
+
+    // Q08: publish drafts whose scheduled time has come.
+    await this.scheduledPublish.tick().then(
+      ({ published, failed: publishFailed }) => {
+        if (published > 0 || publishFailed > 0) {
+          this.logger.log(`Scheduled publish: published=${published} failed=${publishFailed}`);
+        }
+      },
+      (err) => this.logger.warn({ err }, "Failed during scheduled publish"),
+    );
 
     // P07: keep pinned weekly digests current (debounced edits, hourly repair).
     await this.digests.tick().then(

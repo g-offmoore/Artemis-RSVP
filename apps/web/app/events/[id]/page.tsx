@@ -12,6 +12,7 @@ import { BackupDmPanel } from "./backup-dm-panel";
 import { DiscordStatus, DiscordSyncPanel } from "./discord-sync-panel";
 import { EditEventForm } from "./edit-event-form";
 import { EventCopyPanel } from "./event-copy-panel";
+import { PublishSchedulePanel } from "./publish-schedule-panel";
 import { ExportLinks } from "../../export-links";
 import { EligibilityRulesPanel } from "./eligibility-rules-panel";
 import { EventManagement } from "./event-management";
@@ -141,8 +142,16 @@ export default async function EventPage({
       {event.status === "DRAFT" ? (
         <p className="form-message" role="status">
           This is a draft. Nothing is on Discord yet and nobody can sign up. Check the details, then use{" "}
-          <strong>Publish Discord post</strong> below.
+          <strong>Publish Discord post</strong> below, or pick a time to publish it automatically.
         </p>
+      ) : null}
+      {event.status === "DRAFT" ? (
+        <PublishSchedulePanel
+          eventId={event.id}
+          timeZone={eventTimeZone}
+          publishAt={event.publishAt}
+          lastError={event.publishLastError}
+        />
       ) : null}
 
       <section className="grid">
