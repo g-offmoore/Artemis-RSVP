@@ -131,6 +131,10 @@ export type EventSeriesSummary = {
   id: string;
   name: string;
   recurrenceRule: string;
+  recurrenceSpec?: unknown;
+  recurrenceRevision?: number;
+  defaultTitle?: string;
+  defaultDescription?: string | null;
   defaultGameSystem: string;
   defaultChannelId: string;
   defaultStartHour: number;

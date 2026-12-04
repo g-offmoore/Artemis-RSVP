@@ -3,18 +3,9 @@
 import { useActionState, useMemo, useState } from "react";
 import { CalendarRange } from "lucide-react";
 import { ActionState, createSeriesAction } from "../../actions";
+import { RecurrenceBuilder } from "../recurrence-builder";
 
 const initialState: ActionState = { ok: false, message: "" };
-
-const WEEKDAYS = [
-  { value: "MON", label: "Monday" },
-  { value: "TUE", label: "Tuesday" },
-  { value: "WED", label: "Wednesday" },
-  { value: "THU", label: "Thursday" },
-  { value: "FRI", label: "Friday" },
-  { value: "SAT", label: "Saturday" },
-  { value: "SUN", label: "Sunday" },
-];
 
 export function SeriesCreateForm({
   defaultChannelId,
@@ -27,27 +18,25 @@ export function SeriesCreateForm({
     createSeriesAction,
     initialState,
   );
-  const [weekday, setWeekday] = useState("FRI");
+  const [timezone, setTimezone] = useState(defaultTimezone ?? "America/New_York");
   const [startHour, setStartHour] = useState(18);
   const [startMinute, setStartMinute] = useState(0);
   const [durationMinutes, setDurationMinutes] = useState(240);
 
-  const recurrenceSummary = useMemo(() => {
-    const dayLabel =
-      WEEKDAYS.find((d) => d.value === weekday)?.label ?? weekday;
+  const timeSummary = useMemo(() => {
     const hours = Math.floor(durationMinutes / 60);
     const minutes = durationMinutes % 60;
     const formattedHour = startHour % 12 === 0 ? 12 : startHour % 12;
     const ampm = startHour < 12 ? "AM" : "PM";
     const durationLabel = `${hours}h${minutes ? ` ${minutes}m` : ""}`;
-    return `Every ${dayLabel} at ${formattedHour}:${String(startMinute).padStart(2, "0")} ${ampm} for ${durationLabel}`;
-  }, [durationMinutes, startHour, startMinute, weekday]);
+    return `At ${formattedHour}:${String(startMinute).padStart(2, "0")} ${ampm} for ${durationLabel}`;
+  }, [durationMinutes, startHour, startMinute]);
 
   return (
     <section className="section-panel" aria-labelledby="create-series-heading">
       <div className="section-heading">
         <div>
-          <h2 id="create-series-heading">Create Weekly Series</h2>
+          <h2 id="create-series-heading">Create Series</h2>
           <p className="muted">
             Define a template for recurring events. Generate occurrences after
             creation.
@@ -74,24 +63,11 @@ export function SeriesCreateForm({
           </select>
         </label>
         <label>
-          Recurring weekday
-          <select
-            name="weekday"
-            value={weekday}
-            onChange={(event) => setWeekday(event.target.value)}
-          >
-            {WEEKDAYS.map((d) => (
-              <option key={d.value} value={d.value}>
-                {d.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
           Timezone
           <input
             name="timezone"
-            defaultValue={defaultTimezone ?? "America/New_York"}
+            value={timezone}
+            onChange={(event) => setTimezone(event.target.value)}
             required
             placeholder="America/New_York"
           />
@@ -143,9 +119,10 @@ export function SeriesCreateForm({
           />
         </label>
         <label>
-          Recurrence rule summary preview
-          <input readOnly value={recurrenceSummary} aria-readonly="true" />
+          Time
+          <input readOnly value={timeSummary} aria-readonly="true" />
         </label>
+        <RecurrenceBuilder timezone={timezone} />
         <div className="form-actions span-all">
           <button className="button" type="submit" disabled={pending}>
             <CalendarRange size={16} />

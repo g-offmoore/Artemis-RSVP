@@ -228,7 +228,10 @@ export class EventsService {
   // `options.draft` (P05) creates a DRAFT with no jobs, role or thread; those
   // are set up by publishDraft. `options.copy` carries settings a duplicate or
   // template brings along that the public create schema does not take.
-  async create(raw: unknown, options: { occurrenceKey?: string; draft?: boolean; copy?: EventCopyExtras } = {}) {
+  async create(
+    raw: unknown,
+    options: { occurrenceKey?: string; seriesRevision?: number; draft?: boolean; copy?: EventCopyExtras } = {},
+  ) {
     const input = eventCreateSchema.parse(raw);
     if (input.endAt <= input.startAt)
       throw new BadRequestException("endAt must be after startAt");
@@ -289,6 +292,7 @@ export class EventsService {
             : {}),
           ...(input.seriesId ? { seriesId: input.seriesId } : {}),
           ...(input.seriesId && options.occurrenceKey ? { occurrenceKey: options.occurrenceKey } : {}),
+          ...(input.seriesId && options.seriesRevision ? { seriesRevision: options.seriesRevision } : {}),
           auditLogs: {
             create: {
               guildId: input.guildId,
@@ -397,7 +401,10 @@ export class EventsService {
     });
   }
 
-  async update(id: string, raw: unknown) {
+  // options.fromSeries: the change comes from a series "this and following"
+  // edit (Q02). Any other change to an occurrence's details detaches it, so
+  // later series edits leave it as staff set it.
+  async update(id: string, raw: unknown, options: { fromSeries?: boolean; seriesRevision?: number } = {}) {
     const input = eventUpdateSchema.parse(raw);
     const existing = await this.prisma.client.event.findUnique({
       where: { id },
@@ -438,11 +445,18 @@ export class EventsService {
     const calendarVisible = ["title", "description", "startAt", "endAt", "gameSystem"].some(
       (field) => field in updates,
     );
+    const detaches =
+      Boolean(existing.seriesId) &&
+      !options.fromSeries &&
+      !input.applyToFuture &&
+      ["title", "description", "imageUrl", "gameSystem", "capacity", "startAt", "endAt"].some((field) => field in updates);
     const event = await this.prisma.client.event.update({
       where: { id },
       data: {
         ...updates,
         ...(calendarVisible ? { calendarSequence: { increment: 1 } } : {}),
+        ...(detaches ? { seriesDetached: true } : {}),
+        ...(options.seriesRevision ? { seriesRevision: options.seriesRevision } : {}),
         auditLogs: {
           create: {
             guildId: existing.guildId,
@@ -500,6 +514,8 @@ export class EventsService {
             id: { not: id },
             startAt: { gte: existing.startAt },
             status: { not: "CANCELLED" },
+            // Q02: occurrences staff edited on their own keep their details.
+            seriesDetached: false,
           },
           data: futureUpdates,
         });

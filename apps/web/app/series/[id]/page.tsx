@@ -9,21 +9,16 @@ import { requireSession } from "../../../src/lib/auth";
 import { GenerateOccurrencesForm } from "./generate-form";
 import { SeriesSignupOptionsPanel } from "./signup-options-panel";
 import { ExportLinks } from "../../export-links";
+import { seriesScheduleLabel } from "../../../src/lib/series-schedule";
+import type { RecurrenceSpec } from "@artemis/domain/recurrence";
+import { ScheduleEditor } from "./schedule-editor";
 
-const WEEKDAY_LABELS: Record<string, string> = {
-  MON: "Monday",
-  TUE: "Tuesday",
-  WED: "Wednesday",
-  THU: "Thursday",
-  FRI: "Friday",
-  SAT: "Saturday",
-  SUN: "Sunday",
+type UpcomingSlots = {
+  summary: string;
+  spec: RecurrenceSpec;
+  slots: Array<{ key: string; program: { title: string } | null }>;
 };
 
-function recurrenceLabel(rule: string) {
-  const [, day] = rule.split(":");
-  return `Every ${WEEKDAY_LABELS[day ?? ""] ?? day ?? rule}`;
-}
 
 function formatHour(hour: number, minute: number) {
   const h = hour % 12 === 0 ? 12 : hour % 12;
@@ -39,12 +34,13 @@ export default async function SeriesDetailPage({
   const { id } = await params;
   const session = await requireSession();
   const guildId = session.activeGuildId;
-  const [series, settings] = await Promise.all([
+  const [series, settings, upcoming] = await Promise.all([
     artemisApi<EventSeriesDetail>(`/api/v1/series/${id}`, { guildId }),
     artemisApi<GuildSettings>(
       `/api/v1/guild-settings?guildId=${guildId}`,
       { guildId },
     ).catch(() => null),
+    artemisApi<UpcomingSlots>(`/api/v1/series/${id}/upcoming-slots?count=6`, { guildId }).catch(() => null),
   ]);
 
   const eventTimeZone =
@@ -74,7 +70,7 @@ export default async function SeriesDetailPage({
             {series.name}
           </h1>
           <p className="muted">
-            {recurrenceLabel(series.recurrenceRule)} &mdash;{" "}
+            {seriesScheduleLabel(series)} &mdash;{" "}
             {formatHour(series.defaultStartHour, series.defaultStartMinute)},{" "}
             {series.defaultDurationMinutes / 60}h &mdash;{" "}
             {series.defaultGameSystem}
@@ -104,8 +100,35 @@ export default async function SeriesDetailPage({
             </p>
           </div>
         </div>
+        {upcoming ? (
+          <p className="muted">
+            {upcoming.slots.length === 0
+              ? "The schedule has no more dates."
+              : `Next dates: ${upcoming.slots
+                  .map((s) => (s.program ? `${s.key} (${s.program.title})` : s.key))
+                  .join(", ")}`}
+          </p>
+        ) : null}
         <GenerateOccurrencesForm seriesId={series.id} />
       </section>
+
+      <ScheduleEditor
+        seriesId={series.id}
+        timezone={eventTimeZone}
+        spec={upcoming?.spec ?? null}
+        template={{
+          defaultTitle: series.defaultTitle || series.name,
+          defaultGameSystem: series.defaultGameSystem,
+          defaultDescription: series.defaultDescription ?? null,
+          defaultStartHour: series.defaultStartHour,
+          defaultStartMinute: series.defaultStartMinute,
+          defaultDurationMinutes: series.defaultDurationMinutes,
+        }}
+        occurrences={upcomingEvents.map((e) => ({
+          id: e.id,
+          label: `${new Intl.DateTimeFormat("en-US", { timeZone: eventTimeZone, dateStyle: "medium" }).format(new Date(e.startAt))} · ${e.title}`,
+        }))}
+      />
 
       {series.eventType && (
         <SeriesSignupOptionsPanel seriesId={series.id} current={series.eventType} />

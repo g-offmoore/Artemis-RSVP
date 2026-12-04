@@ -13,6 +13,10 @@
     "./event-kinds": {
       "types": "./dist/event-kinds.d.ts",
       "default": "./dist/event-kinds.js"
+    },
+    "./recurrence": {
+      "types": "./dist/recurrence.d.ts",
+      "default": "./dist/recurrence.js"
     }
   },
   "scripts": {
