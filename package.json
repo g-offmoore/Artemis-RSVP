@@ -33,7 +33,8 @@
   },
   "overrides": {
     "@hono/node-server": "1.19.13",
-    "postcss": "8.5.33"
+    "postcss": "8.5.33",
+    "effect": "3.22.6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
