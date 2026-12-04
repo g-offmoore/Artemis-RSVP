@@ -68,6 +68,7 @@ export type GuildSettings = {
   temporaryRoleCleanupDays?: number;
   feedbackFormUrl?: string;
   attendeeDmsEnabled?: boolean;
+  nativeEventsEnabled?: boolean;
   updatedAt?: string;
   updatedByDiscordId?: string;
 };

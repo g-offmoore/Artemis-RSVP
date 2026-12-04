@@ -526,6 +526,7 @@ export async function updateSettingsAction(
           ? parseInt(valueOf(formData, "temporaryRoleCleanupDays"), 10)
           : undefined,
         attendeeDmsEnabled: formData.get("attendeeDmsEnabled") === "on",
+        nativeEventsEnabled: formData.get("nativeEventsEnabled") === "on",
       },
     });
   } catch (error) {

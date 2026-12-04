@@ -179,6 +179,25 @@ export function SettingsForm({
         </small>
       </div>
 
+      <h2>Discord events</h2>
+      <div className="field">
+        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <input
+            name="nativeEventsEnabled"
+            type="checkbox"
+            defaultChecked={settings?.nativeEventsEnabled ?? false}
+            disabled={!canEdit}
+          />
+          Also list events in Discord&apos;s Events tab
+        </label>
+        <small className="muted">
+          Off by default. When on, each posted event within the next 30 days also appears as a Discord scheduled
+          event that links to its post, and follows time changes and cancellations. Signups still happen on the
+          post: &quot;Interested&quot; in Discord does not save a seat. Artemis needs the Create Events permission.
+          Turning this off stops updates but leaves existing Discord events in place.
+        </small>
+      </div>
+
       <h2>Operational policies</h2>
       <div className="field">
         <label>Temporary Role Cleanup (days, 1–90)</label>

@@ -4,6 +4,7 @@ import { computeDeliveryBackoffMs, digestWeekWindow, sanitizeDeliveryError, week
 import { z } from "zod";
 import { MetricsService } from "../metrics/metrics.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { DiscordError, discord } from "./discord-rest.js";
 
 // P07: keeps one pinned "this week" message per configured channel current.
 //
@@ -40,16 +41,6 @@ type DigestRow = {
 
 export type RefreshOutcome = "EDITED" | "POSTED" | "UNCHANGED" | "DEBOUNCED" | "RETRY" | "SKIPPED";
 
-class DiscordError extends Error {
-  constructor(
-    readonly status: number,
-    readonly code: number | null,
-    readonly retryAfterMs: number | null,
-    message: string,
-  ) {
-    super(message);
-  }
-}
 
 @Injectable()
 export class WeeklyDigestService {
@@ -265,34 +256,4 @@ export class WeeklyDigestService {
 
 function errorText(err: unknown) {
   return sanitizeDeliveryError(err instanceof Error ? err.message : String(err));
-}
-
-async function discord(
-  token: string,
-  path: string,
-  method: "POST" | "PATCH" | "PUT" | "DELETE",
-  body?: unknown,
-): Promise<Record<string, unknown>> {
-  const response = await fetch(`https://discord.com/api/v10${path}`, {
-    method,
-    headers: {
-      authorization: `Bot ${token}`,
-      ...(body !== undefined ? { "content-type": "application/json" } : {}),
-    },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-  });
-  const text = await response.text().catch(() => "");
-  if (!response.ok) {
-    let code: number | null = null;
-    let retryAfterMs: number | null = null;
-    try {
-      const parsed = JSON.parse(text) as { code?: number; retry_after?: number };
-      code = typeof parsed.code === "number" ? parsed.code : null;
-      if (typeof parsed.retry_after === "number") retryAfterMs = Math.ceil(parsed.retry_after * 1000);
-    } catch {
-      // Not JSON.
-    }
-    throw new DiscordError(response.status, code, retryAfterMs, `Discord API ${response.status} (${path}): ${text.slice(0, 300)}`);
-  }
-  return text ? (JSON.parse(text) as Record<string, unknown>) : {};
 }
