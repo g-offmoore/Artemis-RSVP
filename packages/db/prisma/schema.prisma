@@ -883,3 +883,29 @@ model EventCopyRequest {
 
   @@id([guildId, requestId])
 }
+
+// P07: a pinned "this week" message in one channel. The worker re-renders it
+// every tick and edits only when the content changed (at most every couple
+// of minutes), and checks it hourly so a deleted message or a missing pin
+// is repaired.
+model WeeklyDigest {
+  id                 String    @id @default(cuid())
+  guildId            String
+  channelId          String
+  messageId          String?
+  pinned             Boolean   @default(false)
+  // sha256 of the last message sent, to skip edits that change nothing.
+  contentHash        String?
+  lastEditedAt       DateTime?
+  lastCheckedAt      DateTime?
+  // Doubles as a short claim while a render runs, and as the retry time.
+  nextAttemptAt      DateTime?
+  attempts           Int       @default(0)
+  lastError          String?
+  createdByDiscordId String
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([guildId, channelId])
+  @@index([nextAttemptAt])
+}

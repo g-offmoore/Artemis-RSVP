@@ -1322,3 +1322,4 @@ import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./att
 export * from "./natural-time.js";
 export * from "./calendar.js";
 export * from "./event-kinds.js";
+export * from "./weekly-digest.js";

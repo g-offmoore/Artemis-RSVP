@@ -261,3 +261,15 @@ export type EventTemplateSummary = {
   eventType: { kind?: string; name?: string };
   updatedAt: string;
 };
+
+// P07: a pinned weekly digest binding.
+export type WeeklyDigestSummary = {
+  id: string;
+  channelId: string;
+  messageId?: string | null;
+  pinned: boolean;
+  lastEditedAt?: string | null;
+  lastError?: string | null;
+  attempts: number;
+  nextAttemptAt?: string | null;
+};

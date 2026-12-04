@@ -1096,3 +1096,61 @@ export async function deleteTemplateAction(
   revalidatePath("/templates");
   return { ok: true, message: "Template deleted." };
 }
+
+// ─── P07: pinned weekly digest ──────────────────────────────────────────────
+
+export async function createWeeklyDigestAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  try {
+    await artemisApi("/api/v1/weekly-digests", {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: {
+        guildId: session.activeGuildId,
+        channelId: valueOf(formData, "channelId"),
+        actorDiscordId: session.discordUserId,
+      },
+    });
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath("/settings");
+  return { ok: true, message: "Weekly digest posted." };
+}
+
+export async function refreshWeeklyDigestAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  try {
+    await artemisApi(`/api/v1/weekly-digests/${valueOf(formData, "digestId")}/refresh`, {
+      method: "POST",
+      guildId: session.activeGuildId,
+    });
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath("/settings");
+  return { ok: true, message: "Updated." };
+}
+
+export async function removeWeeklyDigestAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  try {
+    await artemisApi(`/api/v1/weekly-digests/${valueOf(formData, "digestId")}`, {
+      method: "DELETE",
+      guildId: session.activeGuildId,
+    });
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath("/settings");
+  return { ok: true, message: "Weekly digest removed." };
+}

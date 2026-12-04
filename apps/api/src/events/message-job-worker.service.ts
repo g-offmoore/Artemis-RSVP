@@ -20,6 +20,7 @@ import { MessageJobsService, SkipDeliveryError, type ClaimedJob } from "./messag
 import { EventsService } from "./events.service.js";
 import { EventSeriesService } from "./event-series.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
+import { WeeklyDigestService } from "./weekly-digest.service.js";
 
 const JOB_NAME = "artemis.message-job-poll";
 
@@ -34,6 +35,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     private readonly events: EventsService,
     private readonly series: EventSeriesService,
     private readonly discordRole: DiscordRoleService,
+    private readonly digests: WeeklyDigestService,
   ) {}
 
   async onModuleInit() {
@@ -104,6 +106,14 @@ export class MessageJobWorkerService implements OnModuleInit {
     await this.discordRole.retryFailedRolesAndThreads().catch((err) => {
       this.logger.warn({ err }, "Failed during auto-retry of event roles/threads");
     });
+
+    // P07: keep pinned weekly digests current (debounced edits, hourly repair).
+    await this.digests.tick().then(
+      ({ edited, failed: digestFailed }) => {
+        if (edited > 0 || digestFailed > 0) this.logger.log(`Weekly digests: edited=${edited} failed=${digestFailed}`);
+      },
+      (err) => this.logger.warn({ err }, "Failed to update weekly digests"),
+    );
 
     // P06: failed rows of live events get another round every few hours.
     await this.discordRole.requeueFailedMemberships().catch((err) => {
