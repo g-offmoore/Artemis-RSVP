@@ -24,6 +24,17 @@ export async function artemisApi<T>(
   return response.json() as Promise<T>;
 }
 
+// Q06: raw (non-JSON) API response, for CSV downloads.
+export async function artemisApiRaw(path: string, guildId: string): Promise<Response> {
+  return fetch(`${apiBase}${path}`, {
+    headers: {
+      ...(process.env.INTERNAL_API_TOKEN ? { "x-artemis-token": process.env.INTERNAL_API_TOKEN } : {}),
+      "x-artemis-guild-id": guildId,
+    },
+    cache: "no-store",
+  });
+}
+
 export type EventSummary = {
   id: string;
   guildId: string;
@@ -36,11 +47,17 @@ export type EventSummary = {
   startAt: string;
   endAt: string;
   imageUrl?: string;
+  publishAt?: string | null;
+  publishLastError?: string | null;
   _count?: {
     participants: number;
     tables: number;
   };
 };
+
+// Q07: role picker entry and setup checklist line.
+export type RoleChoice = { id: string; name: string; position: number; managed: boolean; assignable: boolean };
+export type SetupCheck = { id: string; label: string; status: "ok" | "warn" | "fail"; detail?: string };
 
 export type GuildSettings = {
   id: string;
@@ -55,6 +72,7 @@ export type GuildSettings = {
   temporaryRoleCleanupDays?: number;
   feedbackFormUrl?: string;
   attendeeDmsEnabled?: boolean;
+  nativeEventsEnabled?: boolean;
   updatedAt?: string;
   updatedByDiscordId?: string;
 };
@@ -248,3 +266,28 @@ export type CalendarFeedSummary = {
 };
 
 export type CalendarFeedList = { feeds: CalendarFeedSummary[]; personalCount: number };
+
+// P05: a reusable event setup.
+export type EventTemplateSummary = {
+  id: string;
+  name: string;
+  title: string;
+  gameSystem: string;
+  channelId?: string | null;
+  durationMinutes: number;
+  capacity?: number | null;
+  eventType: { kind?: string; name?: string };
+  updatedAt: string;
+};
+
+// P07: a pinned weekly digest binding.
+export type WeeklyDigestSummary = {
+  id: string;
+  channelId: string;
+  messageId?: string | null;
+  pinned: boolean;
+  lastEditedAt?: string | null;
+  lastError?: string | null;
+  attempts: number;
+  nextAttemptAt?: string | null;
+};

@@ -183,7 +183,8 @@ export class MessageJobsService {
     const events = await this.prisma.client.event.findMany({
       where: {
         guildId: { in: enabled.map((g) => g.guildId) },
-        status: { notIn: ["CANCELLED", "COMPLETED", "ARCHIVED"] },
+        // P05: drafts are not announced, so they get no reminders.
+        status: { notIn: ["DRAFT", "CANCELLED", "COMPLETED", "ARCHIVED"] },
         startAt: { gt: now, lte: horizon },
       },
       select: { id: true, startAt: true, attendeeReminderOffsetsMinutes: true },

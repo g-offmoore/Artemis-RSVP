@@ -87,7 +87,7 @@ describe("EventsService.mySignupView (P01)", () => {
 
 describe("EventsController signup/me (P01)", () => {
   const events = { mySignupView: vi.fn().mockResolvedValue({}) };
-  const controller = new EventsController(events as never, {} as never, {} as never, {} as never);
+  const controller = new EventsController(events as never, {} as never, {} as never, {} as never, {} as never, {} as never);
 
   it("requires the trusted actor header", () => {
     expect(() => controller.mySignup("e1", undefined)).toThrow(BadRequestException);

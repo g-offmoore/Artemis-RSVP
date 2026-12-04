@@ -15,6 +15,8 @@ import { EventGuildScopeGuard } from "../common/guild-scope.guard.js";
 import { DiscordEventPostService } from "./discord-event-post.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
 import { EventsService } from "./events.service.js";
+import { EventCopiesService } from "./event-copies.service.js";
+import { ScheduledPublishService } from "./scheduled-publish.service.js";
 import { MessageJobsService } from "./message-jobs.service.js";
 
 @Controller("api/v1/events")
@@ -25,7 +27,32 @@ export class EventsController {
     private readonly discordPosts: DiscordEventPostService,
     private readonly messageJobs: MessageJobsService,
     private readonly discordRole: DiscordRoleService,
+    private readonly copies: EventCopiesService,
+    private readonly scheduledPublish: ScheduledPublishService,
   ) {}
+
+  // Q08: publish this draft at a set time.
+  @Post(":id/publish-schedule")
+  schedulePublish(@Param("id") id: string, @Body() body: unknown) {
+    return this.scheduledPublish.schedule(id, body);
+  }
+
+  @Delete(":id/publish-schedule")
+  unschedulePublish(@Param("id") id: string, @Body() body: { actorDiscordId?: string } = {}) {
+    return this.scheduledPublish.unschedule(id, requireActor(body.actorDiscordId));
+  }
+
+  // P05: a draft copy with new timing. People, history and Discord ids stay behind.
+  @Post(":id/duplicate")
+  duplicate(@Param("id") id: string, @Body() body: unknown) {
+    return this.copies.duplicate(id, body);
+  }
+
+  // P05: save this event's setup as a reusable template.
+  @Post(":id/template")
+  saveTemplate(@Param("id") id: string, @Body() body: unknown) {
+    return this.copies.saveTemplate(id, body);
+  }
 
   @Get()
   list(@Query("guildId") guildId: string) {
@@ -325,14 +352,14 @@ export class EventsController {
   }
 
   @Post(":id/publish")
-  publishEvent(
+  async publishEvent(
     @Param("id") id: string,
     @Body() body: { actorDiscordId?: string } = {},
   ) {
-    return this.discordPosts.publishEventPost(
-      id,
-      body.actorDiscordId ?? "system",
-    );
+    const actorDiscordId = body.actorDiscordId ?? "system";
+    // P05: a draft is made live (jobs, role, thread) before its first post.
+    await this.events.publishDraft(id, actorDiscordId);
+    return this.discordPosts.publishEventPost(id, actorDiscordId);
   }
 
   @Post(":id/attendance")

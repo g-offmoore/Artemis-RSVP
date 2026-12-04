@@ -572,6 +572,53 @@ export const eligibilityRuleSchema = z.object({
 });
 export type EligibilityRuleInput = z.infer<typeof eligibilityRuleSchema>;
 
+// ─── P05: duplicate events and templates ───────────────────────────────────
+
+// Callers send a fresh key per user action; a retry with the same key
+// returns the first result instead of making a second copy.
+const copyRequestIdSchema = z.string().trim().min(8).max(100);
+const discordUserIdSchema = z.string().regex(/^\d{5,25}$/);
+
+export const eventDuplicateSchema = z.object({
+  requestId: copyRequestIdSchema,
+  actorDiscordId: discordUserIdSchema,
+  title: z.string().trim().min(1).max(120).optional(),
+  startAt: eventDateSchema,
+  // Defaults to the source event's length.
+  endAt: eventDateSchema.optional(),
+});
+export type EventDuplicateInput = z.infer<typeof eventDuplicateSchema>;
+
+export const eventTemplateSaveSchema = z.object({
+  requestId: copyRequestIdSchema,
+  actorDiscordId: discordUserIdSchema,
+  name: z.string().trim().min(1).max(80),
+});
+
+export const eventTemplateUpdateSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  title: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(2000).nullable().optional(),
+  gameSystem: z.string().trim().min(1).max(80).optional(),
+  channelId: z.string().regex(/^\d{17,20}$/).nullable().optional(),
+  durationMinutes: z.number().int().min(15).max(24 * 60).optional(),
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
+});
+
+export const eventFromTemplateSchema = z.object({
+  requestId: copyRequestIdSchema,
+  actorDiscordId: discordUserIdSchema,
+  title: z.string().trim().min(1).max(120).optional(),
+  // Required when the template has no channel.
+  channelId: z.string().regex(/^\d{17,20}$/).optional(),
+  startAt: eventDateSchema,
+  // Defaults to the template's length.
+  endAt: eventDateSchema.optional(),
+});
+
+// The role gates a template or duplicate carries over. Event ids are not kept.
+export const copiedEligibilityRulesSchema = z.array(eligibilityRuleSchema.omit({ eventId: true })).max(10);
+
 export type EligibilityCheckInput = {
   signupRole: SignupRole;
   memberDiscordRoleIds: string[];
@@ -968,6 +1015,7 @@ export const guildSettingsUpdateSchema = z.object({
   heroicRoleIds: z.array(z.string().min(1)).optional(),
   temporaryRoleCleanupDays: z.number().int().min(1).max(90).optional(),
   attendeeDmsEnabled: z.boolean().optional(),
+  nativeEventsEnabled: z.boolean().optional(),
 });
 export type GuildSettingsUpdate = z.infer<typeof guildSettingsUpdateSchema>;
 
@@ -1275,3 +1323,7 @@ import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./att
 export * from "./natural-time.js";
 export * from "./calendar.js";
 export * from "./event-kinds.js";
+export * from "./csv.js";
+export * from "./weekly-digest.js";
+export * from "./native-event.js";
+export * from "./discord-permissions.js";
