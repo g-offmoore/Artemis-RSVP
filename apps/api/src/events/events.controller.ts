@@ -1,8 +1,10 @@
 import {
   Body,
   Controller,
+  BadRequestException,
   Delete,
   Get,
+  Headers,
   Param,
   Patch,
   Post,
@@ -90,6 +92,20 @@ export class EventsController {
   @Post(":id/rsvps")
   rsvp(@Param("id") id: string, @Body() body: unknown) {
     return this.events.rsvp(id, body);
+  }
+
+  // P01: the calling Discord user's own signup panel. The bot asserts the
+  // actor in x-artemis-actor-id; the internal token guard authenticates the bot
+  // and the guild guard rejects events from another guild.
+  @Get(":id/signup/me")
+  mySignup(
+    @Param("id") id: string,
+    @Headers("x-artemis-actor-id") actorId: string | undefined,
+  ) {
+    if (!actorId || !/^\d{5,25}$/.test(actorId)) {
+      throw new BadRequestException("x-artemis-actor-id header with a Discord user id is required");
+    }
+    return this.events.mySignupView(id, actorId);
   }
 
   @Patch(":id/rsvps/:discordUserId/guests")

@@ -19,6 +19,7 @@ import {
   type EligibilityRuleInput,
   type SignupRole,
   assignmentDeliveryKey,
+  buildSignupView,
 } from "@artemis/domain";
 import { z } from "zod";
 import { AlertService } from "../common/alert.service.js";
@@ -549,6 +550,11 @@ export class EventsService {
           },
         },
       });
+      if (existingRsvp?.status === "REMOVED") {
+        throw new ForbiddenException(
+          "Staff removed your signup for this event. Contact staff if you think this is a mistake.",
+        );
+      }
       if (existingRsvp && existingRsvp.status !== "CANCELLED") {
         const incomingIsPlayer = input.signupRole === "PLAYER" || input.signupRole === "BACKUP_DM";
         const existingIsDm = existingRsvp.signupRole === "TABLE_DM";
@@ -634,8 +640,10 @@ export class EventsService {
           displayName: input.displayName,
           playerCategory: selectedCategory,
           signupRole: input.signupRole,
-          backupDmStatus,
+          backupDmStatus: backupDmStatus ?? (input.signupRole === "PLAYER" ? null : undefined),
           confirmationStatus: "UNKNOWN",
+          assignmentEligible: true,
+          attendanceEligible: true,
         },
       });
 
@@ -755,6 +763,75 @@ export class EventsService {
         where: { id: rsvp.id },
         include: { participants: true },
       });
+    });
+  }
+
+  // P01: the actor's own signup, projected for player-facing surfaces. Only the
+  // actor's registration, guests, released assignment and allowed next actions
+  // are returned; no other participant, preference or staffing data.
+  async mySignupView(eventId: string, discordUserId: string) {
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: eventId },
+      include: { eventType: { select: { allowsGuests: true } } },
+    });
+    if (!event) throw new NotFoundException("Event not found");
+
+    const [rsvp, hostedTable] = await Promise.all([
+      this.prisma.client.rSVP.findUnique({
+        where: { eventId_primaryDiscordUserId: { eventId, primaryDiscordUserId: discordUserId } },
+        include: { participants: true },
+      }),
+      this.prisma.client.eventTable.findFirst({
+        where: {
+          eventId,
+          status: { notIn: ["CANCELLED", "COMPLETED"] },
+          ambassadorProfile: { discordUserId },
+        },
+        select: { title: true, tableType: true, softCap: true, hardCap: true },
+      }),
+    ]);
+
+    const primary = rsvp?.participants.find((p) => p.participantType === "PRIMARY") ?? null;
+    const guests = (rsvp?.participants ?? []).filter(
+      (p) => p.participantType === "GUEST" && p.assignmentEligible,
+    );
+
+    // Assignments are only read once released; projected seats never leave the API.
+    const assignment =
+      event.assignmentLockedAt && primary
+        ? await this.prisma.client.assignment.findFirst({
+            where: {
+              eventId,
+              eventParticipantId: primary.id,
+              status: { in: ["CONFIRMED_SEATED", "CONFIRMED_WAITLISTED", "ASSIGNED", "WAITLISTED"] },
+            },
+            orderBy: { updatedAt: "desc" },
+            include: { eventTable: { select: { title: true } } },
+          })
+        : null;
+
+    return buildSignupView({
+      now: new Date(),
+      event: {
+        id: event.id,
+        status: event.status,
+        gameSystem: event.gameSystem,
+        startAt: event.startAt,
+        signupOpensAt: event.signupOpensAt,
+        signupClosesAt: event.signupClosesAt,
+        assignmentLockedAt: event.assignmentLockedAt,
+        assignmentLockOffsetMinutes: event.assignmentLockOffsetMinutes,
+        allowsGuests: event.eventType.allowsGuests,
+      },
+      rsvp: rsvp
+        ? { status: rsvp.status, signupRole: rsvp.signupRole, selectedCategory: rsvp.selectedCategory }
+        : null,
+      primary: primary ? { backupDmStatus: primary.backupDmStatus } : null,
+      guests: guests.map((g) => ({ displayName: g.displayName })),
+      hostedTable,
+      assignment: assignment
+        ? { status: assignment.status, tableTitle: assignment.eventTable?.title ?? null }
+        : null,
     });
   }
 

@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { SignupView } from "@artemis/domain";
 import { BotConfig } from "./config.js";
 
 /**
@@ -44,6 +45,21 @@ export class ArtemisApi {
   async cancelEvent(id: string, actorDiscordId: string) {
     return this.request(`/api/v1/events/${id}`, {
       method: "DELETE",
+      body: { actorDiscordId },
+    });
+  }
+
+  /** P01: the actor's own signup panel view (no other participants' data). */
+  async getMySignup(eventId: string, discordUserId: string): Promise<SignupView> {
+    return this.request(`/api/v1/events/${eventId}/signup/me`, {
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** Canonical publish: creates or updates the public post and stores its ID. */
+  async publishEvent(eventId: string, actorDiscordId: string) {
+    return this.request(`/api/v1/events/${eventId}/publish`, {
+      method: "POST",
       body: { actorDiscordId },
     });
   }
@@ -131,7 +147,7 @@ export class ArtemisApi {
 
   private async request(
     path: string,
-    options: { method?: string; body?: unknown } = {},
+    options: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
   ) {
     const currentGuildId = guildContext.getStore();
     const response = await fetch(`${this.config.API_URL}${path}`, {
@@ -142,6 +158,7 @@ export class ArtemisApi {
           ? { "x-artemis-token": this.config.INTERNAL_API_TOKEN }
           : {}),
         ...(currentGuildId ? { "x-artemis-guild-id": currentGuildId } : {}),
+        ...options.headers,
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });

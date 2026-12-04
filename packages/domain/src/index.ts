@@ -1243,3 +1243,5 @@ export function isDiscordNotFound(err: unknown): boolean {
   const code = Number(/"code"\s*:\s*(\d+)/.exec(raw)?.[1] ?? NaN);
   return [10003, 10007, 10008, 10011, 10013].includes(code);
 }
+
+export * from "./signup-view.js";
