@@ -24,6 +24,17 @@ export async function artemisApi<T>(
   return response.json() as Promise<T>;
 }
 
+// Q06: raw (non-JSON) API response, for CSV downloads.
+export async function artemisApiRaw(path: string, guildId: string): Promise<Response> {
+  return fetch(`${apiBase}${path}`, {
+    headers: {
+      ...(process.env.INTERNAL_API_TOKEN ? { "x-artemis-token": process.env.INTERNAL_API_TOKEN } : {}),
+      "x-artemis-guild-id": guildId,
+    },
+    cache: "no-store",
+  });
+}
+
 export type EventSummary = {
   id: string;
   guildId: string;

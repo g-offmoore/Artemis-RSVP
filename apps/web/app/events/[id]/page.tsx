@@ -12,6 +12,7 @@ import { BackupDmPanel } from "./backup-dm-panel";
 import { DiscordStatus, DiscordSyncPanel } from "./discord-sync-panel";
 import { EditEventForm } from "./edit-event-form";
 import { EventCopyPanel } from "./event-copy-panel";
+import { ExportLinks } from "../../export-links";
 import { EligibilityRulesPanel } from "./eligibility-rules-panel";
 import { EventManagement } from "./event-management";
 import { ParticipantsPanel } from "./participants-panel";
@@ -232,6 +233,8 @@ export default async function EventPage({
         defaultEndTime={toTimeInputValue(event.endAt, eventTimeZone)}
         timeZone={eventTimeZone}
       />
+
+      <ExportLinks scope="eventId" id={event.id} />
 
       <h2>Tables</h2>
       <table className="table">
