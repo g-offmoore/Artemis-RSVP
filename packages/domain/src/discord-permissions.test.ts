@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import {
+  PERM,
+  channelPermissions,
+  guildPermissions,
+  has,
+  roleChoices,
+  setupChecklist,
+  type SetupInput,
+} from "./discord-permissions.js";
+
+const G = "1000";
+const BOT = "2000";
+const s = (n: bigint) => n.toString();
+
+const roles = [
+  { id: G, name: "@everyone", position: 0, permissions: s(PERM.VIEW_CHANNEL | PERM.SEND_MESSAGES | PERM.READ_MESSAGE_HISTORY) },
+  {
+    id: "r-bot",
+    name: "Artemis",
+    position: 5,
+    managed: true,
+    permissions: s(PERM.MANAGE_ROLES | PERM.EMBED_LINKS | PERM.CREATE_PRIVATE_THREADS | PERM.SEND_MESSAGES_IN_THREADS),
+  },
+  { id: "r-staff", name: "Staff", position: 3, permissions: "0" },
+  { id: "r-mod", name: "Mods", position: 8, permissions: "0" },
+];
+
+function input(over: Partial<SetupInput> = {}, settings: Partial<SetupInput["settings"]> = {}): SetupInput {
+  return {
+    guildId: G,
+    botId: BOT,
+    botRoleIds: ["r-bot"],
+    roles,
+    membersIntent: true,
+    eventChannel: { id: "c1", name: "events", type: 0, overwrites: [] },
+    postedEvents: 1,
+    ...over,
+    settings: {
+      defaultTimezone: "America/New_York",
+      defaultEventChannelId: "c1",
+      staffRoleIds: ["r-staff"],
+      adminRoleIds: ["r-mod"],
+      ambassadorRoleIds: [],
+      normalRoleIds: [],
+      heroicRoleIds: [],
+      nativeEventsEnabled: false,
+      attendeeDmsEnabled: false,
+      ...settings,
+    },
+  };
+}
+
+const status = (checks: ReturnType<typeof setupChecklist>, id: string) => checks.find((c) => c.id === id)?.status;
+
+describe("Discord permissions and setup checklist (Q07)", () => {
+  it("adds role permissions to @everyone, and Administrator grants all", () => {
+    const base = guildPermissions(G, roles, ["r-bot"]);
+    expect(has(base, PERM.MANAGE_ROLES)).toBe(true);
+    expect(has(base, PERM.SEND_MESSAGES)).toBe(true);
+    const admin = guildPermissions(G, [...roles, { id: "r-a", name: "A", position: 1, permissions: s(PERM.ADMINISTRATOR) }], ["r-a"]);
+    expect(has(admin, PERM.CREATE_EVENTS)).toBe(true);
+  });
+
+  it("applies channel overwrites: everyone, then roles, then the member", () => {
+    const base = guildPermissions(G, roles, ["r-bot"]);
+    const denyEveryone = [{ id: G, type: 0, allow: "0", deny: s(PERM.VIEW_CHANNEL) }];
+    expect(has(channelPermissions(base, G, denyEveryone, ["r-bot"], BOT), PERM.VIEW_CHANNEL)).toBe(false);
+    const allowRole = [...denyEveryone, { id: "r-bot", type: 0, allow: s(PERM.VIEW_CHANNEL), deny: "0" }];
+    expect(has(channelPermissions(base, G, allowRole, ["r-bot"], BOT), PERM.VIEW_CHANNEL)).toBe(true);
+    const denyMember = [...allowRole, { id: BOT, type: 1, allow: "0", deny: s(PERM.VIEW_CHANNEL) }];
+    expect(has(channelPermissions(base, G, denyMember, ["r-bot"], BOT), PERM.VIEW_CHANNEL)).toBe(false);
+  });
+
+  it("marks roles at or above the bot as not assignable, but still lists them", () => {
+    const choices = roleChoices(G, roles, 5);
+    expect(choices.map((r) => r.id)).toEqual(["r-mod", "r-bot", "r-staff"]);
+    expect(choices.find((r) => r.id === "r-mod")!.assignable).toBe(false);
+    expect(choices.find((r) => r.id === "r-staff")!.assignable).toBe(true);
+    expect(choices.find((r) => r.id === "r-bot")!.assignable).toBe(false);
+  });
+
+  it("passes a ready server", () => {
+    const checks = setupChecklist(input());
+    expect(checks.filter((c) => c.status !== "ok")).toEqual([
+      expect.objectContaining({ id: "pins", status: "warn" }),
+    ]);
+  });
+
+  it("names what is missing in the event channel", () => {
+    const overwrites = [{ id: "r-bot", type: 0, allow: "0", deny: s(PERM.CREATE_PRIVATE_THREADS) }];
+    const checks = setupChecklist(input({ eventChannel: { id: "c1", name: "events", type: 0, overwrites } }));
+    const c = checks.find((x) => x.id === "event-channel")!;
+    expect(c.status).toBe("fail");
+    expect(c.detail).toContain("Create Private Threads");
+  });
+
+  it("shows a deleted channel, deleted roles and an empty admin list", () => {
+    const checks = setupChecklist(input({ eventChannel: null }, { adminRoleIds: [], staffRoleIds: ["gone"] }));
+    expect(status(checks, "event-channel")).toBe("fail");
+    expect(checks.find((c) => c.id === "configured-roles")!.detail).toContain("Staff: gone");
+    expect(status(checks, "admin-roles")).toBe("warn");
+  });
+
+  it("checks the intent, time zone, events permission and test event", () => {
+    const checks = setupChecklist(
+      input({ membersIntent: false, postedEvents: 0 }, { defaultTimezone: "Mars/Olympus", nativeEventsEnabled: true }),
+    );
+    expect(status(checks, "members-intent")).toBe("fail");
+    expect(status(checks, "timezone")).toBe("fail");
+    expect(status(checks, "create-events")).toBe("fail");
+    expect(status(checks, "test-event")).toBe("warn");
+  });
+});

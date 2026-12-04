@@ -69,6 +69,7 @@ function makeWorker(opts: {
     {} as never,
     {} as never,
     {} as never,
+    {} as never,
   );
   return { worker, createMany };
 }

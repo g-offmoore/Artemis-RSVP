@@ -1,7 +1,8 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
-import { GuildSettings } from "../../src/lib/artemis-api";
+import { GuildSettings, RoleChoice } from "../../src/lib/artemis-api";
+import { RoleField } from "./role-field";
 import { updateSettingsAction, ActionState } from "../actions";
 
 const emptyState: ActionState = { ok: false, message: "" };
@@ -40,7 +41,14 @@ export function SettingsForm({
       .catch(() => setChannelsLoaded(true));
   }, [guildId]);
 
-  const joinIds = (ids: string[] | undefined) => (ids ?? []).join("\n");
+  // Q07: role list for the role pickers (staff/admin only; null falls back to ID entry).
+  const [roles, setRoles] = useState<RoleChoice[] | null>(null);
+  useEffect(() => {
+    fetch(`/api/guilds/${guildId}/roles`)
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((data: RoleChoice[]) => setRoles(data))
+      .catch(() => setRoles(null));
+  }, [guildId]);
 
   const isSnowflake = (value: string) => /^\d{17,20}$/.test(value.trim());
   const isTimezoneLike = (value: string) => /^[A-Za-z_]+\/[A-Za-z_]+(?:\/[A-Za-z_]+)?$/.test(value.trim());
@@ -137,29 +145,22 @@ export function SettingsForm({
       </div>
       <h2>Role access</h2>
       <p className="muted" style={{ marginBottom: "1rem" }}>
-        Paste Discord role IDs from Developer Mode: right-click role → <em>Copy ID</em>, then paste one per line.
+        {roles
+          ? "Tick the roles for each group. These roles only need to exist; Artemis does not hand them out."
+          : "Paste Discord role IDs from Developer Mode: right-click role → Copy ID, then paste one per line."}
       </p>
-
-      <div className="field">
-        <label>Staff Role IDs</label>
-        <textarea name="staffRoleIds" rows={3} defaultValue={joinIds(settings?.staffRoleIds)} readOnly={!canEdit} />
-      </div>
-      <div className="field">
-        <label>Admin Role IDs</label>
-        <textarea name="adminRoleIds" rows={3} defaultValue={joinIds(settings?.adminRoleIds)} readOnly={!canEdit} required />
-      </div>
-      <div className="field">
-        <label>Ambassador Role IDs</label>
-        <textarea name="ambassadorRoleIds" rows={3} defaultValue={joinIds(settings?.ambassadorRoleIds)} readOnly={!canEdit} />
-      </div>
-      <div className="field">
-        <label>Normal (Regular) Role IDs</label>
-        <textarea name="normalRoleIds" rows={3} defaultValue={joinIds(settings?.normalRoleIds)} readOnly={!canEdit} />
-      </div>
-      <div className="field">
-        <label>Heroic Role IDs</label>
-        <textarea name="heroicRoleIds" rows={3} defaultValue={joinIds(settings?.heroicRoleIds)} readOnly={!canEdit} />
-      </div>
+      <RoleField name="staffRoleIds" label="Staff roles" initial={settings?.staffRoleIds ?? []} roles={roles} canEdit={canEdit} />
+      <RoleField
+        name="adminRoleIds"
+        label="Admin roles"
+        hint="Required. Only these roles can change settings."
+        initial={settings?.adminRoleIds ?? []}
+        roles={roles}
+        canEdit={canEdit}
+      />
+      <RoleField name="ambassadorRoleIds" label="Ambassador roles" initial={settings?.ambassadorRoleIds ?? []} roles={roles} canEdit={canEdit} />
+      <RoleField name="normalRoleIds" label="Regular player roles" initial={settings?.normalRoleIds ?? []} roles={roles} canEdit={canEdit} />
+      <RoleField name="heroicRoleIds" label="Heroic player roles" initial={settings?.heroicRoleIds ?? []} roles={roles} canEdit={canEdit} />
 
       <h2>Player messages</h2>
       <div className="field">
@@ -176,6 +177,25 @@ export function SettingsForm({
           Off by default. When on, players get a DM when they sign up and a reminder before each event
           (24 hours before unless the event says otherwise). Players can mute an event or turn these DMs
           off from My signup. Table assignment messages are sent either way.
+        </small>
+      </div>
+
+      <h2>Discord events</h2>
+      <div className="field">
+        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <input
+            name="nativeEventsEnabled"
+            type="checkbox"
+            defaultChecked={settings?.nativeEventsEnabled ?? false}
+            disabled={!canEdit}
+          />
+          Also list events in Discord&apos;s Events tab
+        </label>
+        <small className="muted">
+          Off by default. When on, each posted event within the next 30 days also appears as a Discord scheduled
+          event that links to its post, and follows time changes and cancellations. Signups still happen on the
+          post: &quot;Interested&quot; in Discord does not save a seat. Artemis needs the Create Events permission.
+          Turning this off stops updates but leaves existing Discord events in place.
         </small>
       </div>
 

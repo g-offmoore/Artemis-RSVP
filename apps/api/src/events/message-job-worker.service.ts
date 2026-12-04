@@ -22,6 +22,7 @@ import { EventSeriesService } from "./event-series.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
 import { WeeklyDigestService } from "./weekly-digest.service.js";
 import { ScheduledPublishService } from "./scheduled-publish.service.js";
+import { NativeEventsService } from "./native-events.service.js";
 
 const JOB_NAME = "artemis.message-job-poll";
 
@@ -38,6 +39,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     private readonly discordRole: DiscordRoleService,
     private readonly digests: WeeklyDigestService,
     private readonly scheduledPublish: ScheduledPublishService,
+    private readonly nativeEvents: NativeEventsService,
   ) {}
 
   async onModuleInit() {
@@ -117,6 +119,16 @@ export class MessageJobWorkerService implements OnModuleInit {
         }
       },
       (err) => this.logger.warn({ err }, "Failed during scheduled publish"),
+    );
+
+    // Q04: keep Discord scheduled events in line with Artemis events.
+    await this.nativeEvents.tick().then(
+      ({ synced, failed: syncFailed }) => {
+        if (synced > 0 || syncFailed > 0) {
+          this.logger.log(`Discord events: synced=${synced} failed=${syncFailed}`);
+        }
+      },
+      (err) => this.logger.warn({ err }, "Failed during Discord event sync"),
     );
 
     // P07: keep pinned weekly digests current (debounced edits, hourly repair).
