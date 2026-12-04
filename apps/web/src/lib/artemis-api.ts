@@ -47,11 +47,17 @@ export type EventSummary = {
   startAt: string;
   endAt: string;
   imageUrl?: string;
+  publishAt?: string | null;
+  publishLastError?: string | null;
   _count?: {
     participants: number;
     tables: number;
   };
 };
+
+// Q07: role picker entry and setup checklist line.
+export type RoleChoice = { id: string; name: string; position: number; managed: boolean; assignable: boolean };
+export type SetupCheck = { id: string; label: string; status: "ok" | "warn" | "fail"; detail?: string };
 
 export type GuildSettings = {
   id: string;
@@ -66,6 +72,7 @@ export type GuildSettings = {
   temporaryRoleCleanupDays?: number;
   feedbackFormUrl?: string;
   attendeeDmsEnabled?: boolean;
+  nativeEventsEnabled?: boolean;
   updatedAt?: string;
   updatedByDiscordId?: string;
 };
