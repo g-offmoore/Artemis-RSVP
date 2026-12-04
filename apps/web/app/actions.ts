@@ -243,6 +243,8 @@ export async function updateEventAction(
       endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
 
     const shortageAlertRaw = optionalValueOf(formData, "shortageAlertHoursBefore");
+    const reminderHours = parseReminderHours(valueOf(formData, "attendeeReminderHours"));
+    if (typeof reminderHours === "string") return { ok: false, message: reminderHours };
     await artemisApi(`/api/v1/events/${eventId}`, {
       method: "PATCH",
       guildId: session.activeGuildId,
@@ -254,6 +256,8 @@ export async function updateEventAction(
         startAt: startAt?.toISOString(),
         endAt: endAt?.toISOString(),
         shortageAlertHoursBefore: shortageAlertRaw ? parseInt(shortageAlertRaw, 10) : null,
+        attendeeReminderOffsetsMinutes: reminderHours,
+        attendeeReminderText: valueOf(formData, "attendeeReminderText") || null,
         actorDiscordId: session.discordUserId,
         applyToFuture: valueOf(formData, "applyToFuture") === "true",
       },
@@ -515,6 +519,7 @@ export async function updateSettingsAction(
         temporaryRoleCleanupDays: valueOf(formData, "temporaryRoleCleanupDays")
           ? parseInt(valueOf(formData, "temporaryRoleCleanupDays"), 10)
           : undefined,
+        attendeeDmsEnabled: formData.get("attendeeDmsEnabled") === "on",
       },
     });
   } catch (error) {
@@ -868,4 +873,19 @@ function eventVocabulary(gameSystem: string) {
     return { usesDndCategories: false, hostSingular: "GM" };
   }
   return { usesDndCategories: false, hostSingular: "Ambassador" };
+}
+
+// "24, 2" -> [1440, 120]. Blank means no reminders for this event. Returns an
+// error message string when the input is not a list of hours.
+function parseReminderHours(raw: string): number[] | string {
+  const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+  const minutes: number[] = [];
+  for (const part of parts) {
+    const hours = Number(part);
+    if (!Number.isFinite(hours) || hours <= 0) {
+      return "Reminder times must be hours before the event, like 24 or 24, 2.";
+    }
+    minutes.push(Math.round(hours * 60));
+  }
+  return minutes;
 }

@@ -48,6 +48,10 @@ export class EventSeriesService {
           defaultStartMinute: input.defaultStartMinute,
           defaultDurationMinutes: input.defaultDurationMinutes,
           shortageAlertHoursBefore: input.shortageAlertHoursBefore ?? null,
+          ...(input.attendeeReminderOffsetsMinutes
+            ? { attendeeReminderOffsetsMinutes: input.attendeeReminderOffsetsMinutes }
+            : {}),
+          attendeeReminderText: input.attendeeReminderText ?? null,
           createdByDiscordId: input.createdByDiscordId,
         },
       });
@@ -267,6 +271,10 @@ export class EventSeriesService {
             signupOpensAt: signupOpensAt?.toISOString(),
             signupClosesAt: signupClosesAt.toISOString(),
             shortageAlertHoursBefore: series.shortageAlertHoursBefore ?? undefined,
+            // P02: snapshot the series reminder policy; later edits to the
+            // occurrence do not change the series and vice versa.
+            attendeeReminderOffsetsMinutes: series.attendeeReminderOffsetsMinutes,
+            attendeeReminderText: series.attendeeReminderText,
             createdByDiscordId: series.createdByDiscordId,
             seriesId: series.id,
           },

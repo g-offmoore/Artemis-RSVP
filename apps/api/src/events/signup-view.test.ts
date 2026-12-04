@@ -8,7 +8,13 @@ const future = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000);
 
 function makeService(client: Record<string, unknown>) {
   return new EventsService(
-    { client } as never,
+    {
+      client: {
+        guildSettings: { findUnique: vi.fn().mockResolvedValue({ attendeeDmsEnabled: false }) },
+        memberNotificationPreference: { findUnique: vi.fn().mockResolvedValue(null) },
+        ...client,
+      },
+    } as never,
     { inc: vi.fn() } as never,
     { sendOpsAlert: vi.fn() } as never,
     {} as never,

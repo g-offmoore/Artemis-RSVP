@@ -595,6 +595,39 @@ async function handleButton(interaction: Interaction & { customId: string }) {
     return;
   }
 
+  // P02: reminder choices from the panel. Muting covers this event's
+  // reminders; "Stop all reminder DMs" covers optional DMs in this server.
+  if (action === "panel-remind" || action === "panel-dms") {
+    await interaction.deferUpdate();
+    const turningOff = category === "off";
+    const needed =
+      action === "panel-remind"
+        ? turningOff ? "MUTE_REMINDERS" : "UNMUTE_REMINDERS"
+        : turningOff ? "OPTIONAL_DMS_OFF" : "OPTIONAL_DMS_ON";
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    if (!view.actions.includes(needed)) {
+      await renderSignupPanel(interaction, view, STALE_NOTICE);
+      return;
+    }
+    try {
+      const updated = await api.updateMyNotifications(
+        eventId,
+        interaction.user.id,
+        action === "panel-remind" ? { eventMuted: turningOff } : { optionalDms: !turningOff },
+      );
+      const notice =
+        action === "panel-remind"
+          ? turningOff ? "Reminders for this event are muted." : "Reminders for this event are back on."
+          : turningOff
+            ? "Artemis won't send you signup confirmations or reminders in this server. Table assignment messages still arrive."
+            : "Artemis reminder DMs are back on for you in this server.";
+      await renderSignupPanel(interaction, updated, notice);
+    } catch (error) {
+      await showSignupPanel(interaction, eventId, userFacingError(error));
+    }
+    return;
+  }
+
   if (action === "rsvp") {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const event = await api.getEvent(eventId);

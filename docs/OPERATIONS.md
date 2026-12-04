@@ -193,6 +193,21 @@ POST /api/v1/events/:id/publish
 
 The endpoint edits the existing message if `messageId` is known, or creates a new one if the message is missing or deleted, and updates `messageId` on the event record.
 
+### Player Confirmations and Reminders
+
+Artemis can DM players when they sign up and remind them before an event. This is **off for every server** until staff turn on **Settings → Player messages**. Turning it on does not send anything for past signups.
+
+When it is on:
+
+- **Signup confirmation:** one DM when someone signs up, or signs up again after cancelling. Clicking Join again, or changing backup availability, does not send another.
+- **Reminders:** by default one, 24 hours before the start. Each event can set up to 3 reminder times (hours before, for example `24, 2`) and a short note on the event's Edit form. A blank field means no reminders for that event. Series occurrences copy the series' values when they are created.
+- **Who gets reminders:** at each reminder time, players with an active signup, guests who are Discord members, and people running a table, one DM per person. Name-only guests are listed in the reminder their host receives. Waitlisted players get waitlist wording, never "your seat" wording.
+- **Missed times are skipped:** someone who signs up after a reminder time does not get that reminder. If an event is moved, reminders for the old time are cancelled and new ones are planned.
+- **Players choose:** in **My signup**, a player can mute reminders for one event, or stop all confirmations and reminders from Artemis in this server. Cancelling a signup cancels that person's pending reminders. These choices are checked again right before each DM is sent.
+- **Not optional:** table assignment and waitlist notices after lock are status changes, not reminders. They are sent even if a player stopped reminder DMs.
+
+A DM that Discord refuses (for example, the player blocks DMs from server members) is marked failed on the event's **Discord Sync** panel. The signup itself is not affected.
+
 ### Image URL Support
 
 Events support an optional image URL. The image appears in the Discord embed and in the dashboard event detail.

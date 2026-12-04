@@ -211,6 +211,8 @@ export default async function EventPage({
         defaultStatus={event.status}
         defaultEventType={event.seriesId ? "SERIES_OCCURRENCE" : "ONE_SHOT"}
         defaultShortageAlertHours={event.shortageAlertHoursBefore}
+        defaultReminderOffsetsMinutes={event.attendeeReminderOffsetsMinutes}
+        defaultReminderText={event.attendeeReminderText}
       />
 
       <h2>Tables</h2>

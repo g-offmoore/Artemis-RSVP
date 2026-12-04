@@ -46,6 +46,9 @@ export const SIGNUP_IDS = {
   cancel: (eventId: string) => `panel-cancel:${eventId}`,
   cancelConfirm: (eventId: string) => `panel-cancel-yes:${eventId}`,
   refresh: (eventId: string) => `me-refresh:${eventId}`,
+  // P02 notification controls.
+  reminders: (eventId: string, change: "off" | "on") => `panel-remind:${eventId}:${change}`,
+  optionalDms: (eventId: string, change: "off" | "on") => `panel-dms:${eventId}:${change}`,
 } as const;
 
 export type SignupCategory = "NORMAL" | "HEROIC" | "MIXED";
@@ -177,7 +180,15 @@ export type SignupAction =
   | "PREFERENCES"
   | "ADD_BACKUP"
   | "REMOVE_BACKUP"
-  | "CANCEL_SIGNUP";
+  | "CANCEL_SIGNUP"
+  | "MUTE_REMINDERS"
+  | "UNMUTE_REMINDERS"
+  | "OPTIONAL_DMS_OFF"
+  | "OPTIONAL_DMS_ON";
+
+// P02: what the player has chosen about optional DMs. `available` is false
+// when the server has not turned attendee DMs on.
+export type SignupNotifications = { available: boolean; optionalDms: boolean; eventMuted: boolean };
 
 // Statuses an assignment can hold once assignments are released (locked).
 const RELEASED_SEATED = new Set(["CONFIRMED_SEATED", "ASSIGNED"]);
@@ -212,6 +223,7 @@ export type SignupViewInput = {
   hostedTable: { title: string; tableType: string; softCap: number; hardCap: number } | null;
   // The actor's own assignment. Ignored unless assignments are released.
   assignment: { status: string; tableTitle: string | null } | null;
+  notifications?: SignupNotifications | null;
 };
 
 export type SignupView = {
@@ -229,6 +241,7 @@ export type SignupView = {
   tableTitle: string | null;
   assignmentsAt: string | null;
   signupOpensAt: string | null;
+  notifications: SignupNotifications | null;
   actions: SignupAction[];
 };
 
@@ -291,6 +304,12 @@ export function buildSignupView(input: SignupViewInput): SignupView {
     actions.push("CANCEL_SIGNUP");
   }
 
+  const notifications = input.notifications?.available ? input.notifications : null;
+  if (notifications && (phase === "OPEN" || phase === "CLOSED" || phase === "NOT_OPEN")) {
+    if (isPlayer) actions.push(notifications.eventMuted ? "UNMUTE_REMINDERS" : "MUTE_REMINDERS");
+    if (state !== "NONE") actions.push(notifications.optionalDms ? "OPTIONAL_DMS_OFF" : "OPTIONAL_DMS_ON");
+  }
+
   return {
     eventId: event.id,
     state,
@@ -312,6 +331,7 @@ export function buildSignupView(input: SignupViewInput): SignupView {
         ? null
         : computeAssignmentLockScheduledFor(new Date(event.startAt), event.assignmentLockOffsetMinutes).toISOString(),
     signupOpensAt: phase === "NOT_OPEN" && event.signupOpensAt ? new Date(event.signupOpensAt).toISOString() : null,
+    notifications: notifications && state !== "NONE" ? notifications : null,
     actions,
   };
 
@@ -405,6 +425,15 @@ export function signupPanelText(view: SignupView, time: (iso: string) => string)
       break;
   }
 
+  if (view.notifications) {
+    const n = view.notifications;
+    if (!n.optionalDms) {
+      lines.push("Artemis reminder DMs are off for you in this server. You'll still get table assignment messages.");
+    } else if (view.state !== "HOST") {
+      lines.push(n.eventMuted ? "Reminders for this event: off." : "Reminders for this event: on.");
+    }
+  }
+
   return lines.join("\n");
 }
 
@@ -451,6 +480,18 @@ export function signupPanelButtons(view: SignupView): ButtonDescriptor[][] {
         break;
       case "CANCEL_SIGNUP":
         buttons.push({ customId: SIGNUP_IDS.cancel(id), label: "Cancel signup", style: "danger" });
+        break;
+      case "MUTE_REMINDERS":
+        buttons.push({ customId: SIGNUP_IDS.reminders(id, "off"), label: "Mute reminders", style: "secondary" });
+        break;
+      case "UNMUTE_REMINDERS":
+        buttons.push({ customId: SIGNUP_IDS.reminders(id, "on"), label: "Unmute reminders", style: "secondary" });
+        break;
+      case "OPTIONAL_DMS_OFF":
+        buttons.push({ customId: SIGNUP_IDS.optionalDms(id, "off"), label: "Stop all reminder DMs", style: "secondary" });
+        break;
+      case "OPTIONAL_DMS_ON":
+        buttons.push({ customId: SIGNUP_IDS.optionalDms(id, "on"), label: "Allow reminder DMs", style: "secondary" });
         break;
     }
   }

@@ -102,10 +102,17 @@ export class EventsController {
     @Param("id") id: string,
     @Headers("x-artemis-actor-id") actorId: string | undefined,
   ) {
-    if (!actorId || !/^\d{5,25}$/.test(actorId)) {
-      throw new BadRequestException("x-artemis-actor-id header with a Discord user id is required");
-    }
-    return this.events.mySignupView(id, actorId);
+    return this.events.mySignupView(id, requireActor(actorId));
+  }
+
+  // P02: the calling user's own reminder choices (same actor rules as above).
+  @Patch(":id/signup/me/notifications")
+  updateMyNotifications(
+    @Param("id") id: string,
+    @Headers("x-artemis-actor-id") actorId: string | undefined,
+    @Body() body: unknown,
+  ) {
+    return this.events.updateMyNotifications(id, requireActor(actorId), body);
   }
 
   @Patch(":id/rsvps/:discordUserId/guests")
@@ -332,4 +339,11 @@ export class EventsController {
   confirmAttendance(@Param("id") id: string, @Body() body: unknown) {
     return this.events.confirmAttendance(id, body);
   }
+}
+
+function requireActor(actorId: string | undefined): string {
+  if (!actorId || !/^\d{5,25}$/.test(actorId)) {
+    throw new BadRequestException("x-artemis-actor-id header with a Discord user id is required");
+  }
+  return actorId;
 }

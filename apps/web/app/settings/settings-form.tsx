@@ -161,6 +161,24 @@ export function SettingsForm({
         <textarea name="heroicRoleIds" rows={3} defaultValue={joinIds(settings?.heroicRoleIds)} readOnly={!canEdit} />
       </div>
 
+      <h2>Player messages</h2>
+      <div className="field">
+        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+          <input
+            name="attendeeDmsEnabled"
+            type="checkbox"
+            defaultChecked={settings?.attendeeDmsEnabled ?? false}
+            disabled={!canEdit}
+          />
+          Send signup confirmations and event reminders by DM
+        </label>
+        <small className="muted">
+          Off by default. When on, players get a DM when they sign up and a reminder before each event
+          (24 hours before unless the event says otherwise). Players can mute an event or turn these DMs
+          off from My signup. Table assignment messages are sent either way.
+        </small>
+      </div>
+
       <h2>Operational policies</h2>
       <div className="field">
         <label>Temporary Role Cleanup (days, 1–90)</label>

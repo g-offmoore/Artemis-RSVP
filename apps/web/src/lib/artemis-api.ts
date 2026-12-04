@@ -53,6 +53,7 @@ export type GuildSettings = {
   heroicRoleIds: string[];
   temporaryRoleCleanupDays?: number;
   feedbackFormUrl?: string;
+  attendeeDmsEnabled?: boolean;
   updatedAt?: string;
   updatedByDiscordId?: string;
 };
@@ -162,6 +163,8 @@ export type EventDetail = EventSummary & {
   seriesId?: string | null;
   assignmentLockedAt?: string;
   shortageAlertHoursBefore?: number | null;
+  attendeeReminderOffsetsMinutes?: number[];
+  attendeeReminderText?: string | null;
   eventType?: EventTypeConfig;
   eligibilityRules?: EligibilityRule[];
   seatingGroups?: SeatingGroup[];

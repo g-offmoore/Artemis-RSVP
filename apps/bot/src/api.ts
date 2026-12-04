@@ -56,6 +56,19 @@ export class ArtemisApi {
     });
   }
 
+  /** P02: the actor's own reminder choices; returns the refreshed panel view. */
+  async updateMyNotifications(
+    eventId: string,
+    discordUserId: string,
+    body: { eventMuted?: boolean; optionalDms?: boolean },
+  ): Promise<SignupView> {
+    return this.request(`/api/v1/events/${eventId}/signup/me/notifications`, {
+      method: "PATCH",
+      body,
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
   /** Canonical publish: creates or updates the public post and stores its ID. */
   async publishEvent(eventId: string, actorDiscordId: string) {
     return this.request(`/api/v1/events/${eventId}/publish`, {

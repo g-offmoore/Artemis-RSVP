@@ -20,6 +20,7 @@ import {
   type SignupRole,
   assignmentDeliveryKey,
   buildSignupView,
+  rsvpConfirmationDeliveryKey,
 } from "@artemis/domain";
 import { z } from "zod";
 import { AlertService } from "../common/alert.service.js";
@@ -250,6 +251,10 @@ export class EventsService {
           signupClosesAt: input.signupClosesAt,
           roleCleanupAt,
           shortageAlertHoursBefore: input.shortageAlertHoursBefore ?? null,
+          ...(input.attendeeReminderOffsetsMinutes
+            ? { attendeeReminderOffsetsMinutes: input.attendeeReminderOffsetsMinutes }
+            : {}),
+          attendeeReminderText: input.attendeeReminderText ?? null,
           createdByDiscordId: input.createdByDiscordId,
           ...(input.seriesId ? { seriesId: input.seriesId } : {}),
           ...(input.seriesId && options.occurrenceKey ? { occurrenceKey: options.occurrenceKey } : {}),
@@ -345,6 +350,8 @@ export class EventsService {
       startAt?: Date;
       endAt?: Date;
       shortageAlertHoursBefore?: number | null;
+      attendeeReminderOffsetsMinutes?: number[];
+      attendeeReminderText?: string | null;
     } = {};
     if (input.title !== undefined) updates.title = input.title;
     if (input.description !== undefined)
@@ -354,6 +361,9 @@ export class EventsService {
     if (input.startAt !== undefined) updates.startAt = input.startAt;
     if (input.endAt !== undefined) updates.endAt = input.endAt;
     if ("shortageAlertHoursBefore" in input) updates.shortageAlertHoursBefore = input.shortageAlertHoursBefore ?? null;
+    if (input.attendeeReminderOffsetsMinutes !== undefined)
+      updates.attendeeReminderOffsetsMinutes = input.attendeeReminderOffsetsMinutes;
+    if (input.attendeeReminderText !== undefined) updates.attendeeReminderText = input.attendeeReminderText;
 
     const event = await this.prisma.client.event.update({
       where: { id },
@@ -371,7 +381,12 @@ export class EventsService {
     });
 
     // Reschedule pending message jobs if time or alert offset changed.
-    if (input.startAt !== undefined || input.endAt !== undefined || "shortageAlertHoursBefore" in input) {
+    if (
+      input.startAt !== undefined ||
+      input.endAt !== undefined ||
+      "shortageAlertHoursBefore" in input ||
+      input.attendeeReminderOffsetsMinutes !== undefined
+    ) {
       await this.messageJobs.rescheduleEventMessages({
         id: event.id,
         channelId: event.channelId,
@@ -380,6 +395,7 @@ export class EventsService {
         createdByDiscordId: existing.createdByDiscordId,
         shortageAlertHoursBefore: event.shortageAlertHoursBefore,
         assignmentLockOffsetMinutes: event.assignmentLockOffsetMinutes,
+        attendeeReminderOffsetsMinutes: event.attendeeReminderOffsetsMinutes,
       });
     }
 
@@ -519,6 +535,10 @@ export class EventsService {
     if (!event) throw new NotFoundException("Event not found");
     if (event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
     checkRegistrationWindow(event);
+    const guildSettings = await this.prisma.client.guildSettings.findUnique({
+      where: { guildId: event.guildId },
+      select: { attendeeDmsEnabled: true },
+    });
 
     // TODO(product-feedback): RSVP inputs are fixed. Replace with configurable
     // per-event/series questions for systems, categories, campaign intent,
@@ -612,8 +632,30 @@ export class EventsService {
           selectedCategory,
           signupRole: input.signupRole,
           status: "GOING",
+          // A cancelled signup coming back is a new signup (P02 confirmation).
+          ...(existingRsvp?.status === "CANCELLED" ? { signupVersion: { increment: 1 } } : {}),
         },
       });
+
+      // P02: confirm a new signup by DM, committed with the signup itself.
+      // Re-clicking Join on an active signup or changing backup availability
+      // does not send another one. Dispatch rechecks consent and participation.
+      const isNewSignup = !existingRsvp || existingRsvp.status === "CANCELLED";
+      if (isNewSignup && guildSettings?.attendeeDmsEnabled) {
+        await tx.eventMessageJob.createMany({
+          data: [
+            {
+              deliveryKey: rsvpConfirmationDeliveryKey(eventId, input.discordUserId, rsvp.signupVersion),
+              eventId,
+              messageType: "RSVP_CONFIRMATION",
+              targetType: "USER",
+              targetId: input.discordUserId,
+              scheduledFor: new Date(),
+            },
+          ],
+          skipDuplicates: true,
+        });
+      }
 
       const backupDmStatus =
         input.signupRole === "BACKUP_DM"
@@ -776,7 +818,7 @@ export class EventsService {
     });
     if (!event) throw new NotFoundException("Event not found");
 
-    const [rsvp, hostedTable] = await Promise.all([
+    const [rsvp, hostedTable, guildSettings, memberPreference] = await Promise.all([
       this.prisma.client.rSVP.findUnique({
         where: { eventId_primaryDiscordUserId: { eventId, primaryDiscordUserId: discordUserId } },
         include: { participants: true },
@@ -788,6 +830,13 @@ export class EventsService {
           ambassadorProfile: { discordUserId },
         },
         select: { title: true, tableType: true, softCap: true, hardCap: true },
+      }),
+      this.prisma.client.guildSettings.findUnique({
+        where: { guildId: event.guildId },
+        select: { attendeeDmsEnabled: true },
+      }),
+      this.prisma.client.memberNotificationPreference.findUnique({
+        where: { guildId_discordUserId: { guildId: event.guildId, discordUserId } },
       }),
     ]);
 
@@ -832,7 +881,54 @@ export class EventsService {
       assignment: assignment
         ? { status: assignment.status, tableTitle: assignment.eventTable?.title ?? null }
         : null,
+      notifications: {
+        available: Boolean(guildSettings?.attendeeDmsEnabled),
+        optionalDms: memberPreference?.optionalDms ?? true,
+        eventMuted: rsvp?.remindersMuted ?? false,
+      },
     });
+  }
+
+  // P02: the actor's own notification choices. `eventMuted` applies to this
+  // event's reminders; `optionalDms` to confirmations and reminders across the
+  // server. Committed status changes (assignments) are not affected.
+  async updateMyNotifications(eventId: string, discordUserId: string, raw: unknown) {
+    const input = z
+      .object({ eventMuted: z.boolean().optional(), optionalDms: z.boolean().optional() })
+      .parse(raw);
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, guildId: true },
+    });
+    if (!event) throw new NotFoundException("Event not found");
+
+    if (input.eventMuted !== undefined) {
+      const updated = await this.prisma.client.rSVP.updateMany({
+        where: { eventId, primaryDiscordUserId: discordUserId, status: { in: ["GOING", "WAITLISTED"] } },
+        data: { remindersMuted: input.eventMuted },
+      });
+      if (updated.count === 0) throw new NotFoundException("You don't have an active signup for this event.");
+      if (input.eventMuted) {
+        await this.messageJobs.cancelOptionalDeliveries(eventId, discordUserId, ["ATTENDEE_REMINDER"]);
+      }
+    }
+    if (input.optionalDms !== undefined) {
+      await this.prisma.client.memberNotificationPreference.upsert({
+        where: { guildId_discordUserId: { guildId: event.guildId, discordUserId } },
+        create: { guildId: event.guildId, discordUserId, optionalDms: input.optionalDms },
+        update: { optionalDms: input.optionalDms },
+      });
+    }
+    await this.prisma.client.auditLog.create({
+      data: {
+        guildId: event.guildId,
+        eventId,
+        actorDiscordId: discordUserId,
+        action: "notifications.updated",
+        afterValue: input,
+      },
+    });
+    return this.mySignupView(eventId, discordUserId);
   }
 
   async cancelRsvp(eventId: string, discordUserId: string) {
@@ -874,6 +970,10 @@ export class EventsService {
         },
       },
     });
+
+    // P02: a cancelled signup gets no pending confirmation or reminder.
+    // Dispatch rechecks participation too, so a job already claimed is skipped.
+    await this.messageJobs.cancelOptionalDeliveries(eventId, discordUserId);
 
     // §12.7 / F04: revoke Discord access unless the user still has another
     // reason for it (for example hosting a table). Cancel always succeeds.

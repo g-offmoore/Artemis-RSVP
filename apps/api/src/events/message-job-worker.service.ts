@@ -1,9 +1,15 @@
 import { Injectable, Logger, OnModuleInit } from "@nestjs/common";
 import {
   assignmentDeliveryKey,
+  attendeeReminderDeliveryKey,
+  attendeeReminderMessage,
   backupDmCustomId,
   computeAssignmentLockScheduledFor,
+  parseAttendeeReminderKey,
+  parseRsvpConfirmationKey,
+  rsvpConfirmationMessage,
   TerminalDeliveryError,
+  type ReminderRecipient,
 } from "@artemis/domain";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { JobsService } from "../jobs/jobs.service.js";
@@ -73,6 +79,12 @@ export class MessageJobWorkerService implements OnModuleInit {
         `Message job poll: processed=${processed} failed=${failed} retried=${retried} skipped=${skipped}`,
       );
     }
+
+    // P02: plan attendee reminders for upcoming events in servers that have
+    // attendee DMs on (idempotent; also covers events created earlier).
+    await this.messageJobs.ensureAttendeeReminderFanouts().catch((err) => {
+      this.logger.warn({ err }, "Failed to plan attendee reminders");
+    });
 
     // Auto-generate next series occurrence when the signup window for the
     // latest occurrence is about to open and no future occurrence exists yet.
@@ -146,6 +158,13 @@ export class MessageJobWorkerService implements OnModuleInit {
       case "ASSIGNMENT_WAITLISTED":
         // Per-recipient notices enqueued inside the lock transaction.
         return this.sendAssignmentNotification(job, token);
+      case "RSVP_CONFIRMATION":
+        return this.sendRsvpConfirmation(job, token);
+      case "ATTENDEE_REMINDER_FANOUT":
+        await this.fanOutAttendeeReminder(job);
+        break;
+      case "ATTENDEE_REMINDER":
+        return this.sendAttendeeReminder(job, token);
       default:
         // Never mark an unknown job type as sent.
         throw new TerminalDeliveryError(`Unknown messageType ${job.messageType} for job ${job.id}`);
@@ -424,6 +443,163 @@ export class MessageJobWorkerService implements OnModuleInit {
 
     const remoteMessageId = await discordDmPost(token, job.targetId, { content, allowed_mentions: { parse: [] } });
     this.logger.log(`Sent assignment notification (${job.messageType}) to ${job.targetId} for event ${job.eventId}`);
+    return { remoteMessageId };
+  }
+
+  // ─── P02 optional attendee messages ──────────────────────────────────────
+
+  // Consent and server gate shared by confirmations and reminders. Rechecked
+  // at send time, so turning DMs off wins over anything already queued.
+  private async assertOptionalDmAllowed(guildId: string, discordUserId: string) {
+    const [settings, preference] = await Promise.all([
+      this.prisma.client.guildSettings.findUnique({ where: { guildId }, select: { attendeeDmsEnabled: true } }),
+      this.prisma.client.memberNotificationPreference.findUnique({
+        where: { guildId_discordUserId: { guildId, discordUserId } },
+        select: { optionalDms: true },
+      }),
+    ]);
+    if (!settings?.attendeeDmsEnabled) throw new SkipDeliveryError("Attendee DMs are off for this server");
+    if (preference && !preference.optionalDms) throw new SkipDeliveryError("Recipient turned off reminder DMs");
+  }
+
+  private async sendRsvpConfirmation(job: ClaimedJob, token: string): Promise<{ remoteMessageId?: string }> {
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: job.eventId },
+      select: { id: true, guildId: true, title: true, startAt: true },
+    });
+    if (!event) throw new SkipDeliveryError("Event no longer exists");
+    if (event.startAt <= new Date()) throw new SkipDeliveryError("Event already started");
+
+    // Only confirm the signup this job was created for: a cancel (and a later
+    // re-join) makes this one stale.
+    const rsvp = await this.prisma.client.rSVP.findUnique({
+      where: { eventId_primaryDiscordUserId: { eventId: job.eventId, primaryDiscordUserId: job.targetId } },
+      select: { status: true, signupVersion: true },
+    });
+    const keyed = parseRsvpConfirmationKey(job.deliveryKey);
+    if (!rsvp || (rsvp.status !== "GOING" && rsvp.status !== "WAITLISTED")) {
+      throw new SkipDeliveryError("Signup is no longer active");
+    }
+    if (keyed && keyed.signupVersion !== rsvp.signupVersion) throw new SkipDeliveryError("Signup superseded");
+    await this.assertOptionalDmAllowed(event.guildId, job.targetId);
+
+    const view = await this.events.mySignupView(job.eventId, job.targetId);
+    const content = rsvpConfirmationMessage({ eventTitle: event.title, startAt: event.startAt, view });
+    if (!content) throw new SkipDeliveryError("Recipient is not signed up as a player");
+
+    const remoteMessageId = await discordDmPost(token, job.targetId, { content, allowed_mentions: { parse: [] } });
+    return { remoteMessageId };
+  }
+
+  // Who is reminded: players with an active, unmuted signup; guests who are
+  // Discord members (name-only guests are mentioned in their owner's
+  // reminder); and people running an active table. One entry per Discord user.
+  private async attendeeReminderRecipients(eventId: string) {
+    const [rsvps, tables] = await Promise.all([
+      this.prisma.client.rSVP.findMany({
+        where: { eventId, status: { in: ["GOING", "WAITLISTED"] } },
+        select: {
+          primaryDiscordUserId: true,
+          remindersMuted: true,
+          participants: {
+            where: { assignmentEligible: true },
+            select: { participantType: true, discordUserId: true, displayName: true },
+          },
+        },
+      }),
+      this.prisma.client.eventTable.findMany({
+        where: { eventId, status: { notIn: ["CANCELLED", "COMPLETED"] } },
+        select: { title: true, ambassadorProfile: { select: { discordUserId: true } } },
+      }),
+    ]);
+
+    type Entry = { kind: "PLAYER" } | { kind: "GUEST"; ownerName: string } | { kind: "HOST"; tableTitle: string };
+    const recipients = new Map<string, Entry>();
+    // Precedence: host, then player, then guest. Muted players get nothing,
+    // even if they are also someone's guest.
+    const muted = new Set(rsvps.filter((r) => r.remindersMuted).map((r) => r.primaryDiscordUserId));
+    for (const table of tables) {
+      const id = table.ambassadorProfile?.discordUserId;
+      if (id && !recipients.has(id)) recipients.set(id, { kind: "HOST", tableTitle: table.title });
+    }
+    for (const rsvp of rsvps) {
+      if (!rsvp.remindersMuted && !recipients.has(rsvp.primaryDiscordUserId)) {
+        recipients.set(rsvp.primaryDiscordUserId, { kind: "PLAYER" });
+      }
+    }
+    for (const rsvp of rsvps) {
+      const owner = rsvp.participants.find((p) => p.participantType === "PRIMARY");
+      for (const guest of rsvp.participants) {
+        if (guest.participantType !== "GUEST" || !guest.discordUserId) continue;
+        if (muted.has(guest.discordUserId) || recipients.has(guest.discordUserId)) continue;
+        recipients.set(guest.discordUserId, { kind: "GUEST", ownerName: owner?.displayName ?? "a player" });
+      }
+    }
+    return recipients;
+  }
+
+  private async fanOutAttendeeReminder(job: ClaimedJob): Promise<void> {
+    const parsed = parseAttendeeReminderKey(job.deliveryKey);
+    if (!parsed) throw new TerminalDeliveryError(`Malformed reminder key ${job.deliveryKey}`);
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: job.eventId },
+      select: { guildId: true, startAt: true },
+    });
+    if (!event) throw new SkipDeliveryError("Event no longer exists");
+    if (event.startAt.getTime() !== parsed.startAtMs) throw new SkipDeliveryError("Event was rescheduled");
+    if (event.startAt <= new Date()) throw new SkipDeliveryError("Event already started");
+    const settings = await this.prisma.client.guildSettings.findUnique({
+      where: { guildId: event.guildId },
+      select: { attendeeDmsEnabled: true },
+    });
+    if (!settings?.attendeeDmsEnabled) throw new SkipDeliveryError("Attendee DMs are off for this server");
+
+    const recipients = await this.attendeeReminderRecipients(job.eventId);
+    if (recipients.size === 0) return;
+    const now = new Date();
+    await this.prisma.client.eventMessageJob.createMany({
+      data: [...recipients.keys()].map((discordUserId) => ({
+        deliveryKey: attendeeReminderDeliveryKey(job.deliveryKey, discordUserId),
+        eventId: job.eventId,
+        messageType: "ATTENDEE_REMINDER" as const,
+        targetType: "USER" as const,
+        targetId: discordUserId,
+        scheduledFor: now,
+      })),
+      skipDuplicates: true,
+    });
+    this.logger.log(`Queued ${recipients.size} attendee reminder(s) for event ${job.eventId}`);
+  }
+
+  private async sendAttendeeReminder(job: ClaimedJob, token: string): Promise<{ remoteMessageId?: string }> {
+    const parsed = parseAttendeeReminderKey(job.deliveryKey);
+    if (!parsed) throw new TerminalDeliveryError(`Malformed reminder key ${job.deliveryKey}`);
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: job.eventId },
+      select: { guildId: true, title: true, startAt: true, attendeeReminderText: true },
+    });
+    if (!event) throw new SkipDeliveryError("Event no longer exists");
+    if (event.startAt.getTime() !== parsed.startAtMs) throw new SkipDeliveryError("Event was rescheduled");
+    if (event.startAt <= new Date()) throw new SkipDeliveryError("Event already started");
+    await this.assertOptionalDmAllowed(event.guildId, job.targetId);
+
+    // Recheck participation at send time: cancellation and muting win.
+    const entry = (await this.attendeeReminderRecipients(job.eventId)).get(job.targetId);
+    if (!entry) throw new SkipDeliveryError("Recipient is no longer participating or muted reminders");
+
+    const recipient: ReminderRecipient =
+      entry.kind === "PLAYER"
+        ? { kind: "PLAYER", view: await this.events.mySignupView(job.eventId, job.targetId) }
+        : entry;
+    const content = attendeeReminderMessage({
+      eventTitle: event.title,
+      startAt: event.startAt,
+      recipient,
+      organizerText: event.attendeeReminderText,
+    });
+    if (!content) throw new SkipDeliveryError("Nothing to remind this recipient about");
+
+    const remoteMessageId = await discordDmPost(token, job.targetId, { content, allowed_mentions: { parse: [] } });
     return { remoteMessageId };
   }
 

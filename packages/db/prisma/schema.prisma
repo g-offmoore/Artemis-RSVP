@@ -123,6 +123,13 @@ enum EventMessageType {
   BACKUP_DM_FOLLOW_UP
   ASSIGNMENT_SEATED
   ASSIGNMENT_WAITLISTED
+  // P02 optional attendee messages (gated by GuildSettings.attendeeDmsEnabled
+  // and the recipient's notification preferences).
+  RSVP_CONFIRMATION
+  // One per reminder offset; fans out to per-recipient ATTENDEE_REMINDER jobs
+  // when it fires, so only people signed up at that time are reminded.
+  ATTENDEE_REMINDER_FANOUT
+  ATTENDEE_REMINDER
 }
 
 enum MessageTargetType {
@@ -193,8 +200,25 @@ model GuildSettings {
   attendanceReminderHours  Int[]    @default([24, 48])
   autoCloseAfterHours      Int      @default(72)
   databaseConnectionLimit  Int      @default(25)
+  // P02: confirmation DMs and attendee reminders. Off until staff turn it on,
+  // so existing servers do not start receiving DMs on deploy.
+  attendeeDmsEnabled       Boolean  @default(false)
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
+}
+
+// P02: a member's server-wide choice about optional Artemis DMs (signup
+// confirmations and reminders). Committed status changes such as table
+// assignments are not optional and ignore this.
+model MemberNotificationPreference {
+  id            String   @id @default(cuid())
+  guildId       String
+  discordUserId String
+  optionalDms   Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([guildId, discordUserId])
 }
 
 // TODO(product-feedback): Series-level configuration still needs inherited
@@ -260,6 +284,9 @@ model EventSeries {
   // Configurable shortage-alert offset. When set, the PREFLIGHT organizer DM fires
   // this many hours before event start instead of the system default (24h).
   shortageAlertHoursBefore     Int?
+  // P02 attendee reminder policy, copied into each generated occurrence.
+  attendeeReminderOffsetsMinutes Int[]   @default([1440])
+  attendeeReminderText           String?
   createdByDiscordId           String
   events                       Event[]
   generationRequests           SeriesGenerationRequest[]
@@ -327,6 +354,10 @@ model Event {
   // Per-event override for the PREFLIGHT organizer-alert timing. When null the
   // series value is used, then the system default of 24h.
   shortageAlertHoursBefore    Int?
+  // P02 attendee reminders: minutes before start (at most 3; empty = none)
+  // and optional organizer text added to each reminder.
+  attendeeReminderOffsetsMinutes Int[]           @default([1440])
+  attendeeReminderText        String?
   createdByDiscordId          String
   tables                      EventTable[]
   rsvps                       RSVP[]
@@ -452,6 +483,11 @@ model RSVP {
   selectedCategory     PlayerCategory     @default(NORMAL)
   signupRole           SignupRole          @default(PLAYER)
   status               RSVPStatus         @default(GOING)
+  // Incremented when a cancelled signup becomes active again; identifies the
+  // signup a confirmation DM belongs to.
+  signupVersion        Int                @default(1)
+  // Player muted attendee reminders for this event.
+  remindersMuted       Boolean            @default(false)
   partyKey             String
   source               String             @default("discord")
   participants         EventParticipant[]

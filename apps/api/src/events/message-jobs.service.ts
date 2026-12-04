@@ -7,8 +7,11 @@ import {
   computeReminderScheduledFor,
   computeBackupDmAskScheduledFor,
   computeAssignmentLockScheduledFor,
+  ATTENDEE_REMINDER_LIMITS,
   DELIVERY_DEFAULTS,
+  attendeeReminderFanoutKey,
   legacyDeliveryKey,
+  upcomingReminderOffsets,
   nextDeliveryState,
 } from "@artemis/domain";
 import { PrismaService } from "../prisma/prisma.service.js";
@@ -22,7 +25,13 @@ type MessageType =
   | "ASSIGNMENT_LOCK"
   | "BACKUP_DM_FOLLOW_UP"
   | "ASSIGNMENT_SEATED"
-  | "ASSIGNMENT_WAITLISTED";
+  | "ASSIGNMENT_WAITLISTED"
+  | "RSVP_CONFIRMATION"
+  | "ATTENDEE_REMINDER_FANOUT"
+  | "ATTENDEE_REMINDER";
+
+// P02 optional attendee messages: suppressed by cancellation and opt-outs.
+const OPTIONAL_ATTENDEE_TYPES = ["RSVP_CONFIRMATION", "ATTENDEE_REMINDER"] as const;
 
 type EventForMessageJobs = {
   id: string;
@@ -35,6 +44,8 @@ type EventForMessageJobs = {
   shortageAlertHoursBefore: number | null;
   // Per-event lock override in minutes; null uses the canonical T-1h default.
   assignmentLockOffsetMinutes?: number | null;
+  // P02 attendee reminder offsets; when given, reminders are re-planned.
+  attendeeReminderOffsetsMinutes?: number[];
 };
 
 export type ClaimedJob = {
@@ -147,7 +158,90 @@ export class MessageJobsService {
       updatePending("ASSIGNMENT_LOCK", assignmentLockScheduledFor),
     ]);
 
+    if (event.attendeeReminderOffsetsMinutes) {
+      await this.replanAttendeeReminders(event.id, event.startAt, event.attendeeReminderOffsetsMinutes);
+    }
+
     this.logger.log(`Rescheduled PENDING message jobs for event ${event.id}`);
+  }
+
+  // ─── P02 attendee reminders ──────────────────────────────────────────────
+
+  // Creates the fan-out job for every reminder offset of upcoming events in
+  // servers that turned attendee DMs on. Idempotent (keyed on event, offset
+  // and start time) and only for send times still in the future, so it is
+  // safe to run on every poll and covers events created before a server
+  // enabled the feature.
+  async ensureAttendeeReminderFanouts(now = new Date()): Promise<number> {
+    const enabled = await this.prisma.client.guildSettings.findMany({
+      where: { attendeeDmsEnabled: true },
+      select: { guildId: true },
+    });
+    if (enabled.length === 0) return 0;
+
+    const horizon = new Date(now.getTime() + ATTENDEE_REMINDER_LIMITS.maxOffsetMinutes * 60_000 + 60_000);
+    const events = await this.prisma.client.event.findMany({
+      where: {
+        guildId: { in: enabled.map((g) => g.guildId) },
+        status: { notIn: ["CANCELLED", "COMPLETED", "ARCHIVED"] },
+        startAt: { gt: now, lte: horizon },
+      },
+      select: { id: true, startAt: true, attendeeReminderOffsetsMinutes: true },
+    });
+
+    const data = events.flatMap((event) =>
+      upcomingReminderOffsets(event.startAt, event.attendeeReminderOffsetsMinutes, now).map((offset) => ({
+        deliveryKey: attendeeReminderFanoutKey(event.id, offset, event.startAt),
+        eventId: event.id,
+        messageType: "ATTENDEE_REMINDER_FANOUT" as const,
+        targetType: "CHANNEL" as const,
+        targetId: String(offset),
+        scheduledFor: new Date(event.startAt.getTime() - offset * 60_000),
+      })),
+    );
+    if (data.length === 0) return 0;
+    const { count } = await this.prisma.client.eventMessageJob.createMany({ data, skipDuplicates: true });
+    return count;
+  }
+
+  // After a reschedule or a reminder policy change, pending reminders planned
+  // for the old start time or removed offsets are cancelled. The next sweep
+  // creates the current ones.
+  async replanAttendeeReminders(eventId: string, startAt: Date, offsets: number[]): Promise<void> {
+    const current = new Set(offsets.map((offset) => attendeeReminderFanoutKey(eventId, offset, startAt)));
+    const pending = await this.prisma.client.eventMessageJob.findMany({
+      where: {
+        eventId,
+        messageType: { in: ["ATTENDEE_REMINDER_FANOUT", "ATTENDEE_REMINDER"] },
+        status: "PENDING",
+      },
+      select: { id: true, deliveryKey: true, messageType: true },
+    });
+    const stale = pending.filter((job) => {
+      const fanoutKey =
+        job.messageType === "ATTENDEE_REMINDER_FANOUT"
+          ? job.deliveryKey
+          : job.deliveryKey.slice(0, job.deliveryKey.lastIndexOf(":"));
+      return !current.has(fanoutKey);
+    });
+    if (stale.length === 0) return;
+    await this.prisma.client.eventMessageJob.updateMany({
+      where: { id: { in: stale.map((job) => job.id) }, status: "PENDING" },
+      data: { status: "CANCELLED", lastError: "Superseded by a schedule or reminder change" },
+    });
+  }
+
+  // Cancels this person's pending optional messages for an event (cancelled
+  // signup or muted reminders). Committed status changes are not touched.
+  async cancelOptionalDeliveries(
+    eventId: string,
+    discordUserId: string,
+    types: ReadonlyArray<(typeof OPTIONAL_ATTENDEE_TYPES)[number]> = OPTIONAL_ATTENDEE_TYPES,
+  ): Promise<void> {
+    await this.prisma.client.eventMessageJob.updateMany({
+      where: { eventId, targetId: discordUserId, messageType: { in: [...types] }, status: "PENDING" },
+      data: { status: "CANCELLED" },
+    });
   }
 
   // Schedule a single one-off delivery (e.g. BACKUP_DM_FOLLOW_UP). Idempotent on

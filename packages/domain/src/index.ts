@@ -154,6 +154,8 @@ export const eventCreateSchema = z.object({
   signupOpensAt: eventDateSchema.optional(),
   signupClosesAt: eventDateSchema.optional(),
   shortageAlertHoursBefore: z.number().int().min(1).max(168).nullable().optional(),
+  attendeeReminderOffsetsMinutes: z.lazy(() => attendeeReminderOffsetsSchema).optional(),
+  attendeeReminderText: z.lazy(() => attendeeReminderTextSchema).optional(),
   createdByDiscordId: z.string().min(1),
   seriesId: z.string().optional(),
 });
@@ -330,6 +332,8 @@ export const eventUpdateSchema = z.object({
   startAt: eventDateSchema.optional(),
   endAt: eventDateSchema.optional(),
   shortageAlertHoursBefore: z.number().int().min(1).max(168).nullable().optional(),
+  attendeeReminderOffsetsMinutes: z.lazy(() => attendeeReminderOffsetsSchema).optional(),
+  attendeeReminderText: z.lazy(() => attendeeReminderTextSchema).optional(),
   actorDiscordId: z.string().min(1),
   applyToFuture: z.boolean().optional(),
 });
@@ -359,6 +363,8 @@ export const eventSeriesCreateSchema = z.object({
   defaultStartMinute: z.number().int().min(0).max(59).default(0),
   defaultDurationMinutes: z.number().int().min(30).max(720).default(240),
   shortageAlertHoursBefore: z.number().int().min(1).max(168).nullable().optional(),
+  attendeeReminderOffsetsMinutes: z.lazy(() => attendeeReminderOffsetsSchema).optional(),
+  attendeeReminderText: z.lazy(() => attendeeReminderTextSchema).optional(),
   createdByDiscordId: z.string().min(1),
 });
 export type EventSeriesCreateInput = z.infer<typeof eventSeriesCreateSchema>;
@@ -943,6 +949,7 @@ export const guildSettingsUpdateSchema = z.object({
   normalRoleIds: z.array(z.string().min(1)).optional(),
   heroicRoleIds: z.array(z.string().min(1)).optional(),
   temporaryRoleCleanupDays: z.number().int().min(1).max(90).optional(),
+  attendeeDmsEnabled: z.boolean().optional(),
 });
 export type GuildSettingsUpdate = z.infer<typeof guildSettingsUpdateSchema>;
 
@@ -1245,3 +1252,5 @@ export function isDiscordNotFound(err: unknown): boolean {
 }
 
 export * from "./signup-view.js";
+export * from "./attendee-messages.js";
+import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./attendee-messages.js";
