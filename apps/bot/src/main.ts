@@ -19,9 +19,22 @@ import {
   UserSelectMenuBuilder,
 } from "discord.js";
 import {
+  type ButtonDescriptor,
+  type SignupView,
   EventDateTimeInputError,
+  cancelConfirmButtons,
+  cancelConfirmText,
+  calendarLinkButtons,
+  calendarLinkText,
+  discordTimestamp,
+  describeEventTime,
+  eventPostView,
+  parseNaturalEventTime,
+  eventVocabulary as sharedEventVocabulary,
   parseBackupDmCustomId,
   parseEventDateTimeParts,
+  signupPanelButtons,
+  signupPanelText,
 } from "@artemis/domain";
 import pino from "pino";
 import { ArtemisApi, ArtemisApiError, withGuildContext } from "./api.js";
@@ -149,21 +162,24 @@ function buildCommands() {
         )
         .addStringOption((option) =>
           option
+            .setName("when")
+            .setDescription('When, like "fri 6pm" or "next saturday 1pm for 4h" (shows a preview first)')
+            .setMaxLength(200),
+        )
+        .addStringOption((option) =>
+          option
             .setName("date")
-            .setDescription("Event date, like 2026-06-18 or 6/18/2026")
-            .setRequired(true),
+            .setDescription("Or exact date, like 2026-06-18 or 6/18/2026 (with start_time and end_time)"),
         )
         .addStringOption((option) =>
           option
             .setName("start_time")
-            .setDescription("Start time, like 18:00, 6:00 PM, or 1700")
-            .setRequired(true),
+            .setDescription("Start time, like 18:00, 6:00 PM, or 1700"),
         )
         .addStringOption((option) =>
           option
             .setName("end_time")
-            .setDescription("End time, like 22:00, 10:00 PM, or 2200")
-            .setRequired(true),
+            .setDescription("End time, like 22:00, 10:00 PM, or 2200"),
         )
         .addStringOption((option) =>
           option.setName("description").setDescription("Event description"),
@@ -356,19 +372,36 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
   if (subcommand === "create") {
     const guildId = requireGuildId(interaction);
     const timeZone = await getGuildTimezone(guildId);
+    const when = interaction.options.getString("when");
+    const date = interaction.options.getString("date");
+    const startTime = interaction.options.getString("start_time");
+    const endTime = interaction.options.getString("end_time");
+
+    // P03: exactly one way to give the time.
+    if (when && (date || startTime || endTime)) {
+      await interaction.reply({
+        content: "Use either `when` or `date` + `start_time` + `end_time`, not both.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (when) {
+      await previewNaturalEvent(interaction, guildId, timeZone, when);
+      return;
+    }
+    if (!date || !startTime || !endTime) {
+      await interaction.reply({
+        content: 'Give `when` (like "fri 6pm"), or all of `date`, `start_time` and `end_time`.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
     let startAt: Date;
     let endAt: Date;
     try {
-      startAt = parseEventDateTimeParts(
-        interaction.options.getString("date", true),
-        interaction.options.getString("start_time", true),
-        timeZone,
-      );
-      endAt = parseEventDateTimeParts(
-        interaction.options.getString("date", true),
-        interaction.options.getString("end_time", true),
-        timeZone,
-      );
+      startAt = parseEventDateTimeParts(date, startTime, timeZone);
+      endAt = parseEventDateTimeParts(date, endTime, timeZone);
       if (endAt <= startAt) {
         endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
       }
@@ -384,10 +417,10 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
       return;
     }
 
-    // Defer publicly — the success reply IS the event post in the channel.
-    // Errors must be made ephemeral so failures never appear publicly
-    // (rules.md §4.2, §12.3: event creation failures are private).
-    await interaction.deferReply();
+    // P01: the organizer gets a private acknowledgment; the public post is
+    // created by the API's canonical publish operation, which serializes
+    // publication and stores the one public message ID.
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const image = interaction.options.getAttachment("image");
     const payload = {
       guildId,
@@ -400,26 +433,32 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
       endAt: endAt.toISOString(),
       createdByDiscordId: interaction.user.id,
     };
+    let created: { id: string };
     try {
-      const created = await api.createEvent(payload);
-      const event = await api.getEvent(created.id);
-      await interaction.editReply({
-        embeds: [eventEmbed(event)],
-        components: eventButtons(event),
-      });
+      created = await api.createEvent(payload);
     } catch (createError) {
-      // Delete the non-ephemeral deferred reply so the error is not left
-      // visible in the channel, then respond ephemerally to the creator only.
-      await interaction.deleteReply().catch(() => undefined);
-      await interaction
-        .followUp({
-          content: userFacingError(createError),
-          flags: MessageFlags.Ephemeral,
-        })
-        .catch(() => undefined);
+      await interaction.editReply({ content: userFacingError(createError) });
       await sendOpsAlert("Event creation failed", {
         error: createError instanceof Error ? createError.message : String(createError),
         userId: interaction.user.id,
+        guildId,
+      });
+      return;
+    }
+    try {
+      await api.publishEvent(created.id, interaction.user.id);
+      await interaction.editReply({
+        content: `Event created and posted in <#${interaction.channelId}>. Event ID: \`${created.id}\``,
+      });
+    } catch (publishError) {
+      await interaction.editReply({
+        content:
+          `Event created (ID \`${created.id}\`), but Artemis could not post it in this channel. ` +
+          "Check the bot's permissions here, then use Publish on the event in the dashboard.",
+      });
+      await sendOpsAlert("Event post failed after create", {
+        eventId: created.id,
+        error: publishError instanceof Error ? publishError.message : String(publishError),
         guildId,
       });
     }
@@ -487,6 +526,206 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
 async function handleButton(interaction: Interaction & { customId: string }) {
   if (!interaction.isButton()) return;
   const [action, eventId, category] = interaction.customId.split(":");
+
+  // P03: confirm or discard a natural-language event preview. Only the
+  // person who made the preview can confirm it (checked by the API too).
+  if (action === "draft-confirm" || action === "draft-discard") {
+    await interaction.deferUpdate();
+    const draftId = eventId;
+    try {
+      if (action === "draft-discard") {
+        await api.discardDraft(draftId, interaction.user.id);
+        await interaction.editReply({ content: "Discarded. Nothing was posted.", components: [] });
+        return;
+      }
+      const result = await api.confirmDraft(draftId, interaction.user.id);
+      if (!result.alreadyConfirmed) {
+        try {
+          await api.publishEvent(result.eventId, interaction.user.id);
+        } catch (publishError) {
+          await interaction.editReply({
+            content:
+              `Event created (ID \`${result.eventId}\`), but Artemis could not post it. ` +
+              "Check the bot's permissions in that channel, then use Publish on the event in the dashboard.",
+            components: [],
+          });
+          await sendOpsAlert("Event post failed after confirm", {
+            eventId: result.eventId,
+            error: publishError instanceof Error ? publishError.message : String(publishError),
+          });
+          return;
+        }
+      }
+      await interaction.editReply({
+        content: result.alreadyConfirmed
+          ? `This event was already created. Event ID: \`${result.eventId}\``
+          : `Event created and posted. Event ID: \`${result.eventId}\``,
+        components: [],
+      });
+    } catch (error) {
+      await interaction.editReply({ content: userFacingError(error), components: [] });
+    }
+    return;
+  }
+
+  // P01: public "Join" and "My signup" open the personal panel privately.
+  // Legacy "My Assignment" buttons on older posts open the same panel, which
+  // only shows a table once assignments are released.
+  if (action === "me" || action === "assignment") {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    await showSignupPanel(interaction, eventId);
+    return;
+  }
+
+  if (action === "join") {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    // Events without categories join in one click; others pick a category
+    // on the panel first.
+    if (view.actions.includes("JOIN") && !view.usesCategories) {
+      await joinEvent(interaction, eventId, "MIXED");
+      return;
+    }
+    await renderSignupPanel(interaction, view);
+    return;
+  }
+
+  if (action === "join-cat") {
+    await interaction.deferUpdate();
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    if (!view.actions.includes("JOIN")) {
+      await renderSignupPanel(interaction, view, STALE_NOTICE);
+      return;
+    }
+    await joinEvent(interaction, eventId, category ?? "NORMAL");
+    return;
+  }
+
+  // P04: personal calendar link, shown in place of the signup panel. The
+  // link is only ever shown right after it is made.
+  if (action === "me-calendar" || action === "me-calendar-new" || action === "me-calendar-off") {
+    await interaction.deferUpdate();
+    const guildId = interaction.guildId;
+    if (!guildId) {
+      await interaction.editReply({ content: "Calendar links work inside a server.", components: [] });
+      return;
+    }
+    try {
+      if (action === "me-calendar-new") {
+        const link = await api.createCalendarLink(guildId, interaction.user.id);
+        const status = { active: true };
+        await interaction.editReply({
+          content: calendarLinkText(status, link),
+          components: discordRows(calendarLinkButtons(eventId, status)),
+        });
+        return;
+      }
+      if (action === "me-calendar-off") {
+        await api.revokeCalendarLink(guildId, interaction.user.id);
+      }
+      const status = await api.getCalendarLinkStatus(guildId, interaction.user.id);
+      const notice = action === "me-calendar-off" ? "Your calendar link is turned off.\n\n" : "";
+      await interaction.editReply({
+        content: notice + calendarLinkText(status),
+        components: discordRows(calendarLinkButtons(eventId, status)),
+      });
+    } catch (error) {
+      await interaction.editReply({ content: userFacingError(error), components: [] });
+    }
+    return;
+  }
+
+  if (action === "me-refresh") {
+    await interaction.deferUpdate();
+    await showSignupPanel(interaction, eventId);
+    return;
+  }
+
+  if (action === "panel-backup") {
+    await interaction.deferUpdate();
+    const adding = category === "add";
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    if (!view.actions.includes(adding ? "ADD_BACKUP" : "REMOVE_BACKUP")) {
+      await renderSignupPanel(interaction, view, STALE_NOTICE);
+      return;
+    }
+    await panelMutation(interaction, eventId, async () => {
+      await api.rsvp(eventId, {
+        discordUserId: interaction.user.id,
+        displayName: memberDisplayName(interaction),
+        // Keep the player's chosen category; only the backup flag changes.
+        selectedCategory: view.category ?? "MIXED",
+        signupRole: adding ? "BACKUP_DM" : "PLAYER",
+        source: "discord",
+        memberDiscordRoleIds: extractMemberRoleIds(interaction.member),
+      });
+      return adding
+        ? `You're now also available as a backup ${view.hostSingular}.`
+        : `You're no longer a backup ${view.hostSingular}. Your player signup is unchanged.`;
+    });
+    return;
+  }
+
+  if (action === "panel-cancel") {
+    await interaction.deferUpdate();
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    if (!view.actions.includes("CANCEL_SIGNUP")) {
+      await renderSignupPanel(interaction, view, STALE_NOTICE);
+      return;
+    }
+    await interaction.editReply({
+      content: cancelConfirmText(view),
+      components: discordRows(cancelConfirmButtons(eventId)),
+    });
+    return;
+  }
+
+  if (action === "panel-cancel-yes") {
+    await interaction.deferUpdate();
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    if (!view.actions.includes("CANCEL_SIGNUP")) {
+      await renderSignupPanel(interaction, view, STALE_NOTICE);
+      return;
+    }
+    await panelMutation(interaction, eventId, async () => {
+      await api.cancelRsvp(eventId, interaction.user.id);
+      return "Your signup is cancelled.";
+    });
+    return;
+  }
+
+  // P02: reminder choices from the panel. Muting covers this event's
+  // reminders; "Stop all reminder DMs" covers optional DMs in this server.
+  if (action === "panel-remind" || action === "panel-dms") {
+    await interaction.deferUpdate();
+    const turningOff = category === "off";
+    const needed =
+      action === "panel-remind"
+        ? turningOff ? "MUTE_REMINDERS" : "UNMUTE_REMINDERS"
+        : turningOff ? "OPTIONAL_DMS_OFF" : "OPTIONAL_DMS_ON";
+    const view = await api.getMySignup(eventId, interaction.user.id);
+    if (!view.actions.includes(needed)) {
+      await renderSignupPanel(interaction, view, STALE_NOTICE);
+      return;
+    }
+    try {
+      const updated = await api.updateMyNotifications(
+        eventId,
+        interaction.user.id,
+        action === "panel-remind" ? { eventMuted: turningOff } : { optionalDms: !turningOff },
+      );
+      const notice =
+        action === "panel-remind"
+          ? turningOff ? "Reminders for this event are muted." : "Reminders for this event are back on."
+          : turningOff
+            ? "Artemis won't send you signup confirmations or reminders in this server. Table assignment messages still arrive."
+            : "Artemis reminder DMs are back on for you in this server.";
+      await renderSignupPanel(interaction, updated, notice);
+    } catch (error) {
+      await showSignupPanel(interaction, eventId, userFacingError(error));
+    }
+    return;
+  }
 
   if (action === "rsvp") {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
@@ -807,14 +1046,16 @@ async function handleUserSelectMenu(interaction: Interaction) {
         ? `Guest list updated. ${guests.length} guest(s) recorded.`
         : "Guest list cleared.",
     });
-    if (originalMessageId) {
+    await refreshEventMessage(interaction, eventId);
+    if (originalMessageId && originalMessageId !== interaction.message?.id) {
+      // Legacy guest menus opened from an old post carry that post's ID.
       const event = await api.getEvent(eventId);
-      await (interaction.channel as any)?.messages
-        ?.fetch(originalMessageId)
-        .then((msg: any) =>
-          msg?.edit({ embeds: [eventEmbed(event)], components: eventButtons(event) }),
-        )
-        .catch(() => undefined);
+      if (!event.messageId) {
+        await (interaction.channel as any)?.messages
+          ?.fetch(originalMessageId)
+          .then((msg: any) => msg?.edit(postPayload(event)))
+          .catch(() => undefined);
+      }
     }
     return;
   }
@@ -941,110 +1182,6 @@ async function handleModal(interaction: Interaction & { customId: string }) {
   }
 }
 
-function eventEmbed(event: any) {
-  const counts = eventCounts(event);
-  const capacity = eventCapacity(event);
-  const vocabulary = eventVocabulary(event);
-  const embed = new EmbedBuilder()
-    .setTitle(event.title)
-    .setDescription(event.description ?? "Store event")
-    .addFields(
-      {
-        name: "When",
-        value: formatDiscordTimeRange(event.startAt, event.endAt),
-      },
-      {
-        name: "Registered",
-        value: `${vocabulary.attendeePlural}: ${counts.players}\nGuests: ${counts.guests}\n${vocabulary.hostPlural}: ${counts.hosts}`,
-        inline: true,
-      },
-      {
-        name: "Capacity",
-        value: capacity.hardCap
-          ? `${counts.players + counts.guests}/${capacity.hardCap} seats\n${capacity.tables} tables`
-          : `No ${vocabulary.hostSingular.toLowerCase()} tables yet`,
-        inline: true,
-      },
-      { name: "Status", value: event.status ?? "SCHEDULED", inline: true },
-      { name: "Event ID", value: event.id, inline: true },
-    );
-
-  if (event.imageUrl) {
-    embed.setImage(event.imageUrl);
-  }
-
-  return embed;
-}
-
-// Returns two action rows so we can fit Cancel RSVP and Backup DM alongside
-// the existing signup buttons (rules.md §7.4 requires a clear cancel path;
-// §5.4 requires Backup DM as a first-class Discord UI path).
-// Cancelled events return no rows — stale buttons must not remain clickable.
-function eventButtons(event: any): ActionRowBuilder<ButtonBuilder>[] {
-  if (event.status === "CANCELLED") return [];
-
-  const vocabulary = eventVocabulary(event);
-
-  const row1Buttons = vocabulary.usesDndCategories
-    ? [
-        new ButtonBuilder()
-          .setCustomId(`rsvp:${event.id}:NORMAL`)
-          .setLabel("RSVP Normal")
-          .setStyle(ButtonStyle.Success),
-        new ButtonBuilder()
-          .setCustomId(`rsvp:${event.id}:HEROIC`)
-          .setLabel("RSVP Heroic")
-          .setStyle(ButtonStyle.Primary),
-      ]
-    : [
-        new ButtonBuilder()
-          .setCustomId(`rsvp:${event.id}:MIXED`)
-          .setLabel("RSVP")
-          .setStyle(ButtonStyle.Success),
-      ];
-
-  if (event.eventType?.allowsGuests !== false) {
-    row1Buttons.push(
-      new ButtonBuilder()
-        .setCustomId(`guest:${event.id}`)
-        .setLabel("Guests")
-        .setStyle(ButtonStyle.Secondary),
-    );
-  }
-
-  row1Buttons.push(
-    new ButtonBuilder()
-      .setCustomId(`host:${event.id}`)
-      .setLabel(vocabulary.hostButtonLabel)
-      .setStyle(ButtonStyle.Secondary),
-    new ButtonBuilder()
-      .setCustomId(`assignment:${event.id}`)
-      .setLabel("My Assignment")
-      .setStyle(ButtonStyle.Secondary),
-  );
-
-  // Second row: Backup DM signup, Cancel RSVP, and Preferences (rules.md §5.4, §7.4, §7.5).
-  const row2Buttons = [
-    new ButtonBuilder()
-      .setCustomId(`backup_dm:${event.id}`)
-      .setLabel("Backup DM Signup")
-      .setStyle(ButtonStyle.Primary),
-    new ButtonBuilder()
-      .setCustomId(`cancel_rsvp:${event.id}`)
-      .setLabel("Cancel RSVP")
-      .setStyle(ButtonStyle.Danger),
-    new ButtonBuilder()
-      .setCustomId(`prefs:${event.id}`)
-      .setLabel("Preferences")
-      .setStyle(ButtonStyle.Secondary),
-  ];
-
-  return [
-    new ActionRowBuilder<ButtonBuilder>().addComponents(...row1Buttons),
-    new ActionRowBuilder<ButtonBuilder>().addComponents(...row2Buttons),
-  ];
-}
-
 async function replySafely(interaction: Interaction, content: string) {
   if (!interaction.isRepliable()) return;
   if (interaction.deferred && !interaction.replied) {
@@ -1079,63 +1216,126 @@ function formatAssignmentResult(result: any) {
   return `Assignment complete. Decisions: ${result.decisions?.length ?? 0}. Warnings: ${warnings.length}.${warningText}`;
 }
 
+// Updates the event's public post. Uses the stored channel/message IDs so it
+// works from ephemeral panels and modals; falls back to the clicked message
+// for legacy posts created before the message ID was stored.
 async function refreshEventMessage(interaction: Interaction, eventId: string) {
   const event = await api.getEvent(eventId);
-  const message = interaction.isButton()
-    ? interaction.message
-    : interaction.isModalSubmit()
+  const payload = postPayload(event);
+  if (event.channelId && event.messageId) {
+    const channel = await client.channels.fetch(event.channelId).catch(() => null);
+    if (channel && "messages" in channel) {
+      const message = await channel.messages.fetch(event.messageId).catch(() => null);
+      if (message) {
+        await message.edit(payload).catch((error: unknown) => {
+          logger.warn({ error, eventId }, "Could not refresh event post");
+        });
+        return;
+      }
+    }
+  }
+  const clicked =
+    interaction.isButton() || interaction.isModalSubmit() || interaction.isUserSelectMenu()
       ? (interaction as any).message
       : null;
-  await message
-    ?.edit({ embeds: [eventEmbed(event)], components: eventButtons(event) })
-    .catch((error: unknown) => {
+  if (clicked && !clicked.flags?.has?.(MessageFlags.Ephemeral)) {
+    await clicked.edit(payload).catch((error: unknown) => {
       logger.warn({ error, eventId }, "Could not refresh event message");
     });
+  }
 }
 
-function eventCounts(event: any) {
-  const participants = Array.isArray(event.participants)
-    ? event.participants.filter(
-        (participant: any) => participant.assignmentEligible !== false,
-      )
-    : [];
-  const tables = activeTables(event);
-  return {
-    players: participants.filter(
-      (participant: any) => participant.participantType === "PRIMARY",
-    ).length,
-    guests: participants.filter(
-      (participant: any) => participant.participantType === "GUEST",
-    ).length,
-    hosts: tables.length,
-  };
-}
+// ── P01 personal signup panel ────────────────────────────────────────────────
 
-function eventCapacity(event: any) {
-  const tables = activeTables(event);
-  return {
-    tables: tables.length,
-    softCap: tables.reduce(
-      (sum: number, table: any) => sum + (table.softCap ?? 0),
-      0,
+const STALE_NOTICE = "That option isn't available anymore. Here's your current signup.";
+
+const BUTTON_STYLE: Record<ButtonDescriptor["style"], ButtonStyle> = {
+  primary: ButtonStyle.Primary,
+  secondary: ButtonStyle.Secondary,
+  success: ButtonStyle.Success,
+  danger: ButtonStyle.Danger,
+};
+
+function discordRows(rows: ButtonDescriptor[][]): ActionRowBuilder<ButtonBuilder>[] {
+  return rows.map((row) =>
+    new ActionRowBuilder<ButtonBuilder>().addComponents(
+      ...row.map((b) =>
+        new ButtonBuilder().setCustomId(b.customId).setLabel(b.label).setStyle(BUTTON_STYLE[b.style]),
+      ),
     ),
-    hardCap: tables.reduce(
-      (sum: number, table: any) => sum + (table.hardCap ?? 0),
-      0,
-    ),
-  };
+  );
 }
 
-function activeTables(event: any) {
-  return Array.isArray(event.tables)
-    ? event.tables.filter(
-        (table: any) => !["CANCELLED", "COMPLETED"].includes(table.status),
-      )
-    : [];
+function postPayload(event: any) {
+  const view = eventPostView(event);
+  const embed = new EmbedBuilder()
+    .setTitle(view.embed.title)
+    .setDescription(view.embed.description)
+    .addFields(view.embed.fields)
+    .setFooter({ text: view.embed.footer });
+  if (view.embed.imageUrl) embed.setImage(view.embed.imageUrl);
+  return { embeds: [embed], components: discordRows(view.rows) };
 }
 
-function formatDiscordTimeRange(startAt: string, endAt: string) {
-  return `${formatDiscordTimestamp(startAt, "F")} to ${formatDiscordTimestamp(endAt, "t")}\n${formatDiscordTimestamp(startAt, "R")}`;
+function memberDisplayName(interaction: { member: unknown; user: { username: string } }) {
+  const member = interaction.member as { displayName?: string } | null;
+  return member && typeof member.displayName === "string" ? member.displayName : interaction.user.username;
+}
+
+async function renderSignupPanel(
+  interaction: { editReply: (options: any) => Promise<unknown> },
+  view: SignupView,
+  notice?: string,
+) {
+  const body = signupPanelText(view, (iso) => `${discordTimestamp(iso, "f")} (${discordTimestamp(iso, "R")})`);
+  await interaction.editReply({
+    content: notice ? `${notice}\n\n${body}` : body,
+    components: discordRows(signupPanelButtons(view)),
+  });
+}
+
+async function showSignupPanel(
+  interaction: { editReply: (options: any) => Promise<unknown>; user: { id: string } },
+  eventId: string,
+  notice?: string,
+) {
+  const view = await api.getMySignup(eventId, interaction.user.id);
+  await renderSignupPanel(interaction, view, notice);
+}
+
+// Runs a signup change from the panel, then redraws the panel with the result
+// (or the error) and refreshes the public post.
+async function panelMutation(
+  interaction: Interaction & { editReply: (options: any) => Promise<unknown>; user: { id: string } },
+  eventId: string,
+  change: () => Promise<string>,
+) {
+  let notice: string;
+  try {
+    notice = await change();
+  } catch (error) {
+    await showSignupPanel(interaction, eventId, userFacingError(error));
+    return;
+  }
+  await showSignupPanel(interaction, eventId, notice);
+  await refreshEventMessage(interaction, eventId);
+}
+
+async function joinEvent(
+  interaction: Interaction & { editReply: (options: any) => Promise<unknown>; user: { id: string }; member: unknown },
+  eventId: string,
+  selectedCategory: string,
+) {
+  await panelMutation(interaction, eventId, async () => {
+    await api.rsvp(eventId, {
+      discordUserId: interaction.user.id,
+      displayName: memberDisplayName(interaction),
+      selectedCategory,
+      source: "discord",
+      memberDiscordRoleIds: extractMemberRoleIds(interaction.member),
+    });
+    return "You're in!";
+  });
 }
 
 function formatDiscordTimestamp(value: string, style: "F" | "R" | "t") {
@@ -1147,38 +1347,7 @@ function formatCategory(category: string) {
 }
 
 function eventVocabulary(event: { gameSystem?: string }) {
-  const gameSystem = event.gameSystem?.trim().toLowerCase() ?? "";
-  if (
-    gameSystem === "d&d" ||
-    gameSystem === "dnd" ||
-    gameSystem.includes("dungeons")
-  ) {
-    return {
-      usesDndCategories: true,
-      attendeePlural: "Players",
-      hostSingular: "DM",
-      hostPlural: "DMs",
-      hostButtonLabel: "DM Signup",
-    };
-  }
-
-  if (gameSystem === "daggerheart") {
-    return {
-      usesDndCategories: false,
-      attendeePlural: "Attendees",
-      hostSingular: "GM",
-      hostPlural: "GMs",
-      hostButtonLabel: "GM Signup",
-    };
-  }
-
-  return {
-    usesDndCategories: false,
-    attendeePlural: "Attendees",
-    hostSingular: "Ambassador",
-    hostPlural: "Ambassadors",
-    hostButtonLabel: "Ambassador Signup",
-  };
+  return sharedEventVocabulary(event.gameSystem);
 }
 
 function formatTableType(
@@ -1223,8 +1392,64 @@ function extractMemberRoleIds(member: unknown): string[] {
   return [];
 }
 
+// P03: parse the natural-language time in the server's timezone, store the
+// exact create payload as a draft, and show the organizer a private preview.
+// Nothing is posted until they confirm.
+async function previewNaturalEvent(
+  interaction: ChatInputCommandInteraction,
+  guildId: string,
+  timeZone: string,
+  when: string,
+) {
+  let time: ReturnType<typeof parseNaturalEventTime>;
+  try {
+    time = parseNaturalEventTime({ text: when, now: new Date(), timeZone });
+  } catch (error) {
+    await interaction.reply({
+      content: error instanceof EventDateTimeInputError ? error.message : "Artemis could not read that time.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const title = interaction.options.getString("name", true);
+  const image = interaction.options.getAttachment("image");
+  const event = {
+    guildId,
+    channelId: interaction.channelId,
+    title,
+    description: interaction.options.getString("description") ?? undefined,
+    imageUrl: image?.url,
+    gameSystem: interaction.options.getString("game") ?? "D&D",
+    startAt: time.startAt.toISOString(),
+    endAt: time.endAt.toISOString(),
+    createdByDiscordId: interaction.user.id,
+  };
+  const draft = await api.createDraft({ actorDiscordId: interaction.user.id, event });
+  await interaction.editReply({
+    content: [
+      "**Preview.** Nothing is posted yet.",
+      `**${title}**`,
+      `When: ${describeEventTime(time)}`,
+      `Your time: ${formatDiscordTimestamp(time.startAt.toISOString(), "F")} (${formatDiscordTimestamp(time.startAt.toISOString(), "R")})`,
+      `Posts in <#${interaction.channelId}>.`,
+      `Artemis read "${time.matchedText}". Confirm ${formatDiscordTimestamp(draft.expiresAt, "R")}, or discard and try again.`,
+    ].join("\n"),
+    components: [
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId(`draft-confirm:${draft.id}`).setLabel("Create and post").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`draft-discard:${draft.id}`).setLabel("Discard").setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+  });
+}
+
 function userFacingError(error: unknown) {
   if (error instanceof ArtemisApiError) {
+    if (error.status === 410 || (error.status === 404 && /preview/i.test(error.responseBody))) {
+      return apiValidationMessage(error.responseBody) ?? "This preview expired. Run /event create again.";
+    }
     if (error.status === 404 && /RSVP not found/i.test(error.responseBody)) {
       return "RSVP first, then add guests.";
     }

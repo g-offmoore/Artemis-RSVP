@@ -7,12 +7,17 @@ import helmet from "@fastify/helmet";
 import rateLimit from "@fastify/rate-limit";
 import { AppModule } from "./app.module.js";
 import { loadEnv } from "./common/env.js";
+import { serializeRequestForLog } from "./common/redact-url.js";
 
 const logger = new Logger("Bootstrap");
 
 async function bootstrap() {
   const env = loadEnv();
-  const app = await NestFactory.create<NestFastifyApplication>(AppModule, new FastifyAdapter({ logger: true }));
+  const adapter = new FastifyAdapter({
+    // P04: calendar feed tokens are redacted from request logs.
+    logger: { serializers: { req: serializeRequestForLog } },
+  });
+  const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter);
 
   await app.register(helmet, {
     contentSecurityPolicy: false

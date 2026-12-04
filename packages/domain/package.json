@@ -17,9 +17,11 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "chrono-node": "2.10.3",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "ical.js": "2.2.1",
     "vitest": "^4.1.7"
   }
 }

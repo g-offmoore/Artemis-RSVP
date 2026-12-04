@@ -18,6 +18,9 @@ import {
   type AssignmentResult,
   type EligibilityRuleInput,
   type SignupRole,
+  assignmentDeliveryKey,
+  buildSignupView,
+  rsvpConfirmationDeliveryKey,
 } from "@artemis/domain";
 import { z } from "zod";
 import { AlertService } from "../common/alert.service.js";
@@ -101,7 +104,14 @@ export class EventsService {
   async discordSyncFailures(guildId: string) {
     if (!guildId) throw new BadRequestException("guildId is required");
 
-    const [failedRoles, failedThreadEvents, failedMessageJobs, failedPostLogs] = await Promise.all([
+    const [
+      failedRoles,
+      failedThreadEvents,
+      failedMessageJobs,
+      failedPostLogs,
+      failedMemberships,
+      roleCleanupFailures,
+    ] = await Promise.all([
       this.prisma.client.eventRole.findMany({
         where: {
           discordRoleId: null,
@@ -135,9 +145,30 @@ export class EventsService {
         orderBy: { createdAt: "desc" },
         take: 50,
       }),
+      // F04: users whose role/thread access could not be applied or removed.
+      this.prisma.client.eventDiscordMembership.findMany({
+        where: { status: "FAILED", event: { guildId } },
+        include: { event: { select: { id: true, title: true, startAt: true } } },
+        orderBy: { updatedAt: "desc" },
+        take: 50,
+      }),
+      // F04: expired roles Discord refused to delete (still present in the server).
+      this.prisma.client.eventRole.findMany({
+        where: { deletedAt: null, cleanupAttempts: { gt: 0 }, event: { guildId } },
+        include: { event: { select: { id: true, title: true, startAt: true } } },
+        orderBy: { expiresAt: "desc" },
+        take: 50,
+      }),
     ]);
 
-    return { failedRoles, failedThreadEvents, failedMessageJobs, failedPostLogs };
+    return {
+      failedRoles,
+      failedThreadEvents,
+      failedMessageJobs,
+      failedPostLogs,
+      failedMemberships,
+      roleCleanupFailures,
+    };
   }
 
   async auditLogs(eventId: string) {
@@ -172,7 +203,10 @@ export class EventsService {
     return event;
   }
 
-  async create(raw: unknown) {
+  // `options.occurrenceKey` is internal: only series generation sets it (F03).
+  // A duplicate (seriesId, occurrenceKey) fails inside the transaction, before
+  // any message jobs, roles, or Discord side effects are created.
+  async create(raw: unknown, options: { occurrenceKey?: string } = {}) {
     const input = eventCreateSchema.parse(raw);
     if (input.endAt <= input.startAt)
       throw new BadRequestException("endAt must be after startAt");
@@ -217,8 +251,13 @@ export class EventsService {
           signupClosesAt: input.signupClosesAt,
           roleCleanupAt,
           shortageAlertHoursBefore: input.shortageAlertHoursBefore ?? null,
+          ...(input.attendeeReminderOffsetsMinutes
+            ? { attendeeReminderOffsetsMinutes: input.attendeeReminderOffsetsMinutes }
+            : {}),
+          attendeeReminderText: input.attendeeReminderText ?? null,
           createdByDiscordId: input.createdByDiscordId,
           ...(input.seriesId ? { seriesId: input.seriesId } : {}),
+          ...(input.seriesId && options.occurrenceKey ? { occurrenceKey: options.occurrenceKey } : {}),
           auditLogs: {
             create: {
               guildId: input.guildId,
@@ -240,6 +279,7 @@ export class EventsService {
       endAt: event.endAt,
       createdByDiscordId: event.createdByDiscordId,
       shortageAlertHoursBefore: event.shortageAlertHoursBefore,
+      assignmentLockOffsetMinutes: event.assignmentLockOffsetMinutes,
     });
 
     // §12.7: Create the temporary Discord player role at event creation, not publish.
@@ -310,6 +350,8 @@ export class EventsService {
       startAt?: Date;
       endAt?: Date;
       shortageAlertHoursBefore?: number | null;
+      attendeeReminderOffsetsMinutes?: number[];
+      attendeeReminderText?: string | null;
     } = {};
     if (input.title !== undefined) updates.title = input.title;
     if (input.description !== undefined)
@@ -319,11 +361,19 @@ export class EventsService {
     if (input.startAt !== undefined) updates.startAt = input.startAt;
     if (input.endAt !== undefined) updates.endAt = input.endAt;
     if ("shortageAlertHoursBefore" in input) updates.shortageAlertHoursBefore = input.shortageAlertHoursBefore ?? null;
+    if (input.attendeeReminderOffsetsMinutes !== undefined)
+      updates.attendeeReminderOffsetsMinutes = input.attendeeReminderOffsetsMinutes;
+    if (input.attendeeReminderText !== undefined) updates.attendeeReminderText = input.attendeeReminderText;
 
+    // P04: a change calendar subscribers can see bumps the calendar revision.
+    const calendarVisible = ["title", "description", "startAt", "endAt", "gameSystem"].some(
+      (field) => field in updates,
+    );
     const event = await this.prisma.client.event.update({
       where: { id },
       data: {
         ...updates,
+        ...(calendarVisible ? { calendarSequence: { increment: 1 } } : {}),
         auditLogs: {
           create: {
             guildId: existing.guildId,
@@ -336,7 +386,12 @@ export class EventsService {
     });
 
     // Reschedule pending message jobs if time or alert offset changed.
-    if (input.startAt !== undefined || input.endAt !== undefined || "shortageAlertHoursBefore" in input) {
+    if (
+      input.startAt !== undefined ||
+      input.endAt !== undefined ||
+      "shortageAlertHoursBefore" in input ||
+      input.attendeeReminderOffsetsMinutes !== undefined
+    ) {
       await this.messageJobs.rescheduleEventMessages({
         id: event.id,
         channelId: event.channelId,
@@ -344,6 +399,8 @@ export class EventsService {
         endAt: event.endAt,
         createdByDiscordId: existing.createdByDiscordId,
         shortageAlertHoursBefore: event.shortageAlertHoursBefore,
+        assignmentLockOffsetMinutes: event.assignmentLockOffsetMinutes,
+        attendeeReminderOffsetsMinutes: event.attendeeReminderOffsetsMinutes,
       });
     }
 
@@ -381,6 +438,8 @@ export class EventsService {
       where: { id },
       data: {
         status: "CANCELLED",
+        // P04: calendar apps see the cancellation as a newer revision.
+        calendarSequence: { increment: 1 },
         auditLogs: {
           create: {
             guildId: existing.guildId,
@@ -483,6 +542,10 @@ export class EventsService {
     if (!event) throw new NotFoundException("Event not found");
     if (event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
     checkRegistrationWindow(event);
+    const guildSettings = await this.prisma.client.guildSettings.findUnique({
+      where: { guildId: event.guildId },
+      select: { attendeeDmsEnabled: true },
+    });
 
     // TODO(product-feedback): RSVP inputs are fixed. Replace with configurable
     // per-event/series questions for systems, categories, campaign intent,
@@ -514,6 +577,11 @@ export class EventsService {
           },
         },
       });
+      if (existingRsvp?.status === "REMOVED") {
+        throw new ForbiddenException(
+          "Staff removed your signup for this event. Contact staff if you think this is a mistake.",
+        );
+      }
       if (existingRsvp && existingRsvp.status !== "CANCELLED") {
         const incomingIsPlayer = input.signupRole === "PLAYER" || input.signupRole === "BACKUP_DM";
         const existingIsDm = existingRsvp.signupRole === "TABLE_DM";
@@ -571,8 +639,30 @@ export class EventsService {
           selectedCategory,
           signupRole: input.signupRole,
           status: "GOING",
+          // A cancelled signup coming back is a new signup (P02 confirmation).
+          ...(existingRsvp?.status === "CANCELLED" ? { signupVersion: { increment: 1 } } : {}),
         },
       });
+
+      // P02: confirm a new signup by DM, committed with the signup itself.
+      // Re-clicking Join on an active signup or changing backup availability
+      // does not send another one. Dispatch rechecks consent and participation.
+      const isNewSignup = !existingRsvp || existingRsvp.status === "CANCELLED";
+      if (isNewSignup && guildSettings?.attendeeDmsEnabled) {
+        await tx.eventMessageJob.createMany({
+          data: [
+            {
+              deliveryKey: rsvpConfirmationDeliveryKey(eventId, input.discordUserId, rsvp.signupVersion),
+              eventId,
+              messageType: "RSVP_CONFIRMATION",
+              targetType: "USER",
+              targetId: input.discordUserId,
+              scheduledFor: new Date(),
+            },
+          ],
+          skipDuplicates: true,
+        });
+      }
 
       const backupDmStatus =
         input.signupRole === "BACKUP_DM"
@@ -599,8 +689,10 @@ export class EventsService {
           displayName: input.displayName,
           playerCategory: selectedCategory,
           signupRole: input.signupRole,
-          backupDmStatus,
+          backupDmStatus: backupDmStatus ?? (input.signupRole === "PLAYER" ? null : undefined),
           confirmationStatus: "UNKNOWN",
+          assignmentEligible: true,
+          attendanceEligible: true,
         },
       });
 
@@ -625,24 +717,10 @@ export class EventsService {
       });
     });
 
-    // §12.7: Fire-and-forget Discord role assignment and thread membership — RSVP always succeeds.
-    void (async () => {
-      const [eventRole, eventWithThread] = await Promise.all([
-        this.prisma.client.eventRole.findUnique({
-          where: { eventId_roleType: { eventId, roleType: "PLAYER" } },
-        }),
-        this.prisma.client.event.findUnique({
-          where: { id: eventId },
-          select: { discordThreadId: true },
-        }),
-      ]);
-      if (eventRole && eventRole.discordRoleId && !eventRole.deletedAt) {
-        await this.discordRole.assignRoleToMember(event.guildId, input.discordUserId, eventRole.discordRoleId);
-      }
-      if (eventWithThread?.discordThreadId) {
-        await this.discordRole.addMemberToThread(eventWithThread.discordThreadId, input.discordUserId);
-      }
-    })().catch((err) => this.logger.warn({ err }, "Could not assign event role/thread on RSVP"));
+    // §12.7 / F04: record desired Discord access (event role + private thread)
+    // and apply it in the background. Failures are tracked for retry and staff
+    // repair; the RSVP itself always succeeds.
+    void this.discordRole.syncMembership(eventId, input.discordUserId);
 
     return result;
   }
@@ -737,6 +815,129 @@ export class EventsService {
     });
   }
 
+  // P01: the actor's own signup, projected for player-facing surfaces. Only the
+  // actor's registration, guests, released assignment and allowed next actions
+  // are returned; no other participant, preference or staffing data.
+  async mySignupView(eventId: string, discordUserId: string) {
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: eventId },
+      include: { eventType: { select: { allowsGuests: true } } },
+    });
+    if (!event) throw new NotFoundException("Event not found");
+
+    const [rsvp, hostedTable, guildSettings, memberPreference] = await Promise.all([
+      this.prisma.client.rSVP.findUnique({
+        where: { eventId_primaryDiscordUserId: { eventId, primaryDiscordUserId: discordUserId } },
+        include: { participants: true },
+      }),
+      this.prisma.client.eventTable.findFirst({
+        where: {
+          eventId,
+          status: { notIn: ["CANCELLED", "COMPLETED"] },
+          ambassadorProfile: { discordUserId },
+        },
+        select: { title: true, tableType: true, softCap: true, hardCap: true },
+      }),
+      this.prisma.client.guildSettings.findUnique({
+        where: { guildId: event.guildId },
+        select: { attendeeDmsEnabled: true },
+      }),
+      this.prisma.client.memberNotificationPreference.findUnique({
+        where: { guildId_discordUserId: { guildId: event.guildId, discordUserId } },
+      }),
+    ]);
+
+    const primary = rsvp?.participants.find((p) => p.participantType === "PRIMARY") ?? null;
+    const guests = (rsvp?.participants ?? []).filter(
+      (p) => p.participantType === "GUEST" && p.assignmentEligible,
+    );
+
+    // Assignments are only read once released; projected seats never leave the API.
+    const assignment =
+      event.assignmentLockedAt && primary
+        ? await this.prisma.client.assignment.findFirst({
+            where: {
+              eventId,
+              eventParticipantId: primary.id,
+              status: { in: ["CONFIRMED_SEATED", "CONFIRMED_WAITLISTED", "ASSIGNED", "WAITLISTED"] },
+            },
+            orderBy: { updatedAt: "desc" },
+            include: { eventTable: { select: { title: true } } },
+          })
+        : null;
+
+    return buildSignupView({
+      now: new Date(),
+      event: {
+        id: event.id,
+        status: event.status,
+        gameSystem: event.gameSystem,
+        startAt: event.startAt,
+        signupOpensAt: event.signupOpensAt,
+        signupClosesAt: event.signupClosesAt,
+        assignmentLockedAt: event.assignmentLockedAt,
+        assignmentLockOffsetMinutes: event.assignmentLockOffsetMinutes,
+        allowsGuests: event.eventType.allowsGuests,
+      },
+      rsvp: rsvp
+        ? { status: rsvp.status, signupRole: rsvp.signupRole, selectedCategory: rsvp.selectedCategory }
+        : null,
+      primary: primary ? { backupDmStatus: primary.backupDmStatus } : null,
+      guests: guests.map((g) => ({ displayName: g.displayName })),
+      hostedTable,
+      assignment: assignment
+        ? { status: assignment.status, tableTitle: assignment.eventTable?.title ?? null }
+        : null,
+      notifications: {
+        available: Boolean(guildSettings?.attendeeDmsEnabled),
+        optionalDms: memberPreference?.optionalDms ?? true,
+        eventMuted: rsvp?.remindersMuted ?? false,
+      },
+    });
+  }
+
+  // P02: the actor's own notification choices. `eventMuted` applies to this
+  // event's reminders; `optionalDms` to confirmations and reminders across the
+  // server. Committed status changes (assignments) are not affected.
+  async updateMyNotifications(eventId: string, discordUserId: string, raw: unknown) {
+    const input = z
+      .object({ eventMuted: z.boolean().optional(), optionalDms: z.boolean().optional() })
+      .parse(raw);
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: eventId },
+      select: { id: true, guildId: true },
+    });
+    if (!event) throw new NotFoundException("Event not found");
+
+    if (input.eventMuted !== undefined) {
+      const updated = await this.prisma.client.rSVP.updateMany({
+        where: { eventId, primaryDiscordUserId: discordUserId, status: { in: ["GOING", "WAITLISTED"] } },
+        data: { remindersMuted: input.eventMuted },
+      });
+      if (updated.count === 0) throw new NotFoundException("You don't have an active signup for this event.");
+      if (input.eventMuted) {
+        await this.messageJobs.cancelOptionalDeliveries(eventId, discordUserId, ["ATTENDEE_REMINDER"]);
+      }
+    }
+    if (input.optionalDms !== undefined) {
+      await this.prisma.client.memberNotificationPreference.upsert({
+        where: { guildId_discordUserId: { guildId: event.guildId, discordUserId } },
+        create: { guildId: event.guildId, discordUserId, optionalDms: input.optionalDms },
+        update: { optionalDms: input.optionalDms },
+      });
+    }
+    await this.prisma.client.auditLog.create({
+      data: {
+        guildId: event.guildId,
+        eventId,
+        actorDiscordId: discordUserId,
+        action: "notifications.updated",
+        afterValue: input,
+      },
+    });
+    return this.mySignupView(eventId, discordUserId);
+  }
+
   async cancelRsvp(eventId: string, discordUserId: string) {
     const event = await this.prisma.client.event.findUnique({
       where: { id: eventId },
@@ -777,15 +978,13 @@ export class EventsService {
       },
     });
 
-    // §12.7: Fire-and-forget Discord role removal — cancel always succeeds regardless.
-    void (async () => {
-      const eventRole = await this.prisma.client.eventRole.findUnique({
-        where: { eventId_roleType: { eventId, roleType: "PLAYER" } },
-      });
-      if (eventRole && eventRole.discordRoleId && !eventRole.deletedAt) {
-        await this.discordRole.removeRoleFromMember(event.guildId, discordUserId, eventRole.discordRoleId);
-      }
-    })().catch((err) => this.logger.warn({ err }, "Could not remove event role on RSVP cancel"));
+    // P02: a cancelled signup gets no pending confirmation or reminder.
+    // Dispatch rechecks participation too, so a job already claimed is skipped.
+    await this.messageJobs.cancelOptionalDeliveries(eventId, discordUserId);
+
+    // §12.7 / F04: revoke Discord access unless the user still has another
+    // reason for it (for example hosting a table). Cancel always succeeds.
+    void this.discordRole.syncMembership(eventId, discordUserId);
 
     return rsvp;
   }
@@ -870,7 +1069,7 @@ export class EventsService {
     // TODO(product-feedback): Capacity changes from table/DM signup should
     // refresh draft assignments before lock and trigger waitlist promotion,
     // user notifications, and Discord post refresh after committed assignments.
-    return this.prisma.client.$transaction(async (tx) => {
+    const savedTable = await this.prisma.client.$transaction(async (tx) => {
       const data = {
         title: input.title ?? `${ambassador.displayName}'s Table`,
         tableType,
@@ -903,6 +1102,10 @@ export class EventsService {
 
       return table;
     });
+
+    // F04: table hosts get the event role and thread access too.
+    void this.discordRole.syncMembership(eventId, input.ambassadorDiscordId);
+    return savedTable;
   }
 
   // ─── Assignment ───────────────────────────────────────────────────────────
@@ -1188,6 +1391,45 @@ export class EventsService {
           where: { id: eventId },
           data: { assignmentLockedAt: lockedAt },
         });
+
+        // F02: enqueue per-recipient assignment notices in the same transaction
+        // as the committed lock, so a crash after commit cannot lose them and
+        // manual and scheduled locks share one path. One notice per Discord user
+        // per lock revision (dedupe across participant representations).
+        const participants = await tx.eventParticipant.findMany({
+          where: {
+            eventId,
+            participantType: "PRIMARY",
+            assignmentEligible: true,
+            discordUserId: { not: null },
+          },
+          select: {
+            discordUserId: true,
+            assignments: {
+              where: { status: { in: ["CONFIRMED_SEATED", "ASSIGNED"] } },
+              select: { id: true },
+            },
+          },
+        });
+        const byUser = new Map<string, boolean>();
+        for (const p of participants) {
+          if (!p.discordUserId) continue;
+          byUser.set(p.discordUserId, (byUser.get(p.discordUserId) ?? false) || p.assignments.length > 0);
+        }
+        if (byUser.size > 0) {
+          await tx.eventMessageJob.createMany({
+            data: [...byUser].map(([discordUserId, seated]) => ({
+              deliveryKey: assignmentDeliveryKey(eventId, lockedAt, discordUserId),
+              eventId,
+              messageType: seated ? ("ASSIGNMENT_SEATED" as const) : ("ASSIGNMENT_WAITLISTED" as const),
+              targetType: "USER" as const,
+              targetId: discordUserId,
+              scheduledFor: lockedAt,
+              status: "PENDING" as const,
+            })),
+            skipDuplicates: true,
+          });
+        }
       });
 
       // Post table roster to event thread after lock (fire-and-forget).

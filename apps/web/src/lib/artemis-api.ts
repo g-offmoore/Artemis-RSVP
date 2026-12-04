@@ -53,6 +53,7 @@ export type GuildSettings = {
   heroicRoleIds: string[];
   temporaryRoleCleanupDays?: number;
   feedbackFormUrl?: string;
+  attendeeDmsEnabled?: boolean;
   updatedAt?: string;
   updatedByDiscordId?: string;
 };
@@ -162,6 +163,8 @@ export type EventDetail = EventSummary & {
   seriesId?: string | null;
   assignmentLockedAt?: string;
   shortageAlertHoursBefore?: number | null;
+  attendeeReminderOffsetsMinutes?: number[];
+  attendeeReminderText?: string | null;
   eventType?: EventTypeConfig;
   eligibilityRules?: EligibilityRule[];
   seatingGroups?: SeatingGroup[];
@@ -226,3 +229,17 @@ export type EventDetail = EventSummary & {
     deletedAt?: string | null;
   }>;
 };
+
+// P04 calendar feeds. Tokens are never returned after creation.
+export type CalendarFeedSummary = {
+  id: string;
+  scope: "GUILD" | "SERIES";
+  seriesId: string | null;
+  seriesName: string | null;
+  label: string | null;
+  createdByDiscordId: string;
+  createdAt: string;
+  lastAccessedAt: string | null;
+};
+
+export type CalendarFeedList = { feeds: CalendarFeedSummary[]; personalCount: number };

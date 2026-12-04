@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { SignupView } from "@artemis/domain";
 import { BotConfig } from "./config.js";
 
 /**
@@ -44,6 +45,79 @@ export class ArtemisApi {
   async cancelEvent(id: string, actorDiscordId: string) {
     return this.request(`/api/v1/events/${id}`, {
       method: "DELETE",
+      body: { actorDiscordId },
+    });
+  }
+
+  /** P01: the actor's own signup panel view (no other participants' data). */
+  async getMySignup(eventId: string, discordUserId: string): Promise<SignupView> {
+    return this.request(`/api/v1/events/${eventId}/signup/me`, {
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** P02: the actor's own reminder choices; returns the refreshed panel view. */
+  async updateMyNotifications(
+    eventId: string,
+    discordUserId: string,
+    body: { eventMuted?: boolean; optionalDms?: boolean },
+  ): Promise<SignupView> {
+    return this.request(`/api/v1/events/${eventId}/signup/me/notifications`, {
+      method: "PATCH",
+      body,
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** P04: whether the actor has a personal calendar link (never the link itself). */
+  async getCalendarLinkStatus(guildId: string, discordUserId: string): Promise<{ active: boolean; createdAt: string | null }> {
+    return this.request(`/api/v1/calendar-feeds/personal?guildId=${encodeURIComponent(guildId)}`, {
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** P04: make a new personal calendar link; any older link stops working. */
+  async createCalendarLink(guildId: string, discordUserId: string): Promise<{ url: string; webcalUrl: string }> {
+    return this.request("/api/v1/calendar-feeds/personal", {
+      method: "POST",
+      body: { guildId },
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  async revokeCalendarLink(guildId: string, discordUserId: string): Promise<{ revoked: boolean }> {
+    return this.request(`/api/v1/calendar-feeds/personal?guildId=${encodeURIComponent(guildId)}`, {
+      method: "DELETE",
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** P03: store a previewed event; nothing is created until confirmed. */
+  async createDraft(body: { actorDiscordId: string; event: Record<string, unknown> }): Promise<{
+    id: string;
+    expiresAt: string;
+  }> {
+    return this.request("/api/v1/event-drafts", { method: "POST", body });
+  }
+
+  async confirmDraft(draftId: string, discordUserId: string): Promise<{ eventId: string; alreadyConfirmed: boolean }> {
+    return this.request(`/api/v1/event-drafts/${encodeURIComponent(draftId)}/confirm`, {
+      method: "POST",
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  async discardDraft(draftId: string, discordUserId: string) {
+    return this.request(`/api/v1/event-drafts/${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** Canonical publish: creates or updates the public post and stores its ID. */
+  async publishEvent(eventId: string, actorDiscordId: string) {
+    return this.request(`/api/v1/events/${eventId}/publish`, {
+      method: "POST",
       body: { actorDiscordId },
     });
   }
@@ -131,7 +205,7 @@ export class ArtemisApi {
 
   private async request(
     path: string,
-    options: { method?: string; body?: unknown } = {},
+    options: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
   ) {
     const currentGuildId = guildContext.getStore();
     const response = await fetch(`${this.config.API_URL}${path}`, {
@@ -142,6 +216,7 @@ export class ArtemisApi {
           ? { "x-artemis-token": this.config.INTERNAL_API_TOKEN }
           : {}),
         ...(currentGuildId ? { "x-artemis-guild-id": currentGuildId } : {}),
+        ...options.headers,
       },
       body: options.body ? JSON.stringify(options.body) : undefined,
     });

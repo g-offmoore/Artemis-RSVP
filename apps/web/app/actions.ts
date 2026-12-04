@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   EventDateTimeInputError,
+  describeEventTime,
   parseEventDateTimeParts,
+  parseNaturalEventTime,
 } from "@artemis/domain";
 import { artemisApi } from "../src/lib/artemis-api";
 import { requireSession } from "../src/lib/auth";
@@ -15,6 +17,72 @@ export type ActionState = {
 };
 
 const emptyState: ActionState = { ok: false, message: "" };
+
+// ─── Discord sync repair (F04, staff) ─────────────────────────────────────
+
+export async function retryEventThreadAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  try {
+    const result = await artemisApi<{ ok: boolean; discordThreadId?: string; error?: string }>(
+      `/api/v1/events/${eventId}/thread/retry`,
+      { method: "POST", guildId: session.activeGuildId },
+    );
+    revalidatePath(`/events/${eventId}`);
+    return result.ok
+      ? { ok: true, message: "Event thread is ready. Members are being added." }
+      : { ok: false, message: result.error ?? "Thread creation failed." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function repairMembershipsAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  try {
+    const result = await artemisApi<{ queued: number }>(
+      `/api/v1/events/${eventId}/discord/memberships/repair`,
+      { method: "POST", guildId: session.activeGuildId },
+    );
+    revalidatePath(`/events/${eventId}`);
+    return {
+      ok: true,
+      message: `Re-checking access for ${result.queued} member(s). Changes apply within a minute.`,
+    };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function retryMessageJobAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  const jobId = valueOf(formData, "jobId");
+  try {
+    const result = await artemisApi<{ ok: boolean }>(
+      `/api/v1/events/${eventId}/message-jobs/${jobId}/retry`,
+      { method: "POST", guildId: session.activeGuildId },
+    );
+    revalidatePath(`/events/${eventId}`);
+    revalidatePath("/discord-sync");
+    return result.ok
+      ? { ok: true, message: "Queued to send again within a minute." }
+      : { ok: false, message: "That message is no longer in a failed state." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
 const defaultEventTimeZone =
   process.env.ARTEMIS_EVENT_TIME_ZONE ?? "America/New_York";
 
@@ -177,6 +245,8 @@ export async function updateEventAction(
       endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
 
     const shortageAlertRaw = optionalValueOf(formData, "shortageAlertHoursBefore");
+    const reminderHours = parseReminderHours(valueOf(formData, "attendeeReminderHours"));
+    if (typeof reminderHours === "string") return { ok: false, message: reminderHours };
     await artemisApi(`/api/v1/events/${eventId}`, {
       method: "PATCH",
       guildId: session.activeGuildId,
@@ -188,6 +258,8 @@ export async function updateEventAction(
         startAt: startAt?.toISOString(),
         endAt: endAt?.toISOString(),
         shortageAlertHoursBefore: shortageAlertRaw ? parseInt(shortageAlertRaw, 10) : null,
+        attendeeReminderOffsetsMinutes: reminderHours,
+        attendeeReminderText: valueOf(formData, "attendeeReminderText") || null,
         actorDiscordId: session.discordUserId,
         applyToFuture: valueOf(formData, "applyToFuture") === "true",
       },
@@ -249,11 +321,21 @@ export async function generateOccurrencesAction(
   try {
     const result = await artemisApi<{ created: number; events: Array<{ id: string; startAt: string }> }>(
       `/api/v1/series/${seriesId}/generate`,
-      { method: "POST", guildId: session.activeGuildId, body: { count } },
+      {
+        method: "POST",
+        guildId: session.activeGuildId,
+        body: { count, ...(valueOf(formData, "requestId") ? { requestId: valueOf(formData, "requestId") } : {}) },
+      },
     );
     revalidatePath(`/series/${seriesId}`);
     revalidatePath("/");
-    return { ok: true, message: `Generated ${result.created} event(s).` };
+    const alreadyThere = result.events.length - result.created;
+    return {
+      ok: true,
+      message:
+        `Generated ${result.created} event(s).` +
+        (alreadyThere > 0 ? ` ${alreadyThere} slot(s) already existed and were not duplicated.` : ""),
+    };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
   }
@@ -439,6 +521,7 @@ export async function updateSettingsAction(
         temporaryRoleCleanupDays: valueOf(formData, "temporaryRoleCleanupDays")
           ? parseInt(valueOf(formData, "temporaryRoleCleanupDays"), 10)
           : undefined,
+        attendeeDmsEnabled: formData.get("attendeeDmsEnabled") === "on",
       },
     });
   } catch (error) {
@@ -792,4 +875,109 @@ function eventVocabulary(gameSystem: string) {
     return { usesDndCategories: false, hostSingular: "GM" };
   }
   return { usesDndCategories: false, hostSingular: "Ambassador" };
+}
+
+// "24, 2" -> [1440, 120]. Blank means no reminders for this event. Returns an
+// error message string when the input is not a list of hours.
+function parseReminderHours(raw: string): number[] | string {
+  const parts = raw.split(",").map((part) => part.trim()).filter(Boolean);
+  const minutes: number[] = [];
+  for (const part of parts) {
+    const hours = Number(part);
+    if (!Number.isFinite(hours) || hours <= 0) {
+      return "Reminder times must be hours before the event, like 24 or 24, 2.";
+    }
+    minutes.push(Math.round(hours * 60));
+  }
+  return minutes;
+}
+
+// P03: read a natural-language time ("fri 6pm", "next saturday 1pm for 4h")
+// in the event's timezone and return the exact date and times so the form
+// can be filled in and reviewed before anything is created.
+export type TimePreview =
+  | { ok: true; date: string; startTime: string; endTime: string; description: string }
+  | { ok: false; message: string };
+
+export async function previewEventTimeAction(text: string, timeZone: string): Promise<TimePreview> {
+  await requireSession();
+  try {
+    const time = parseNaturalEventTime({
+      text,
+      now: new Date(),
+      timeZone: timeZone || defaultEventTimeZone,
+    });
+    return { ok: true, ...time.local, description: describeEventTime(time) };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof EventDateTimeInputError ? error.message : "Artemis could not read that time.",
+    };
+  }
+}
+
+// ─── Calendar feeds (P04, staff) ──────────────────────────────────────────
+
+export type CalendarFeedActionState = ActionState & { url?: string; webcalUrl?: string };
+
+export async function createCalendarFeedAction(
+  _state: CalendarFeedActionState = emptyState,
+  formData: FormData,
+): Promise<CalendarFeedActionState> {
+  const session = await requireSession();
+  const scope = valueOf(formData, "scope") === "SERIES" ? "SERIES" : "GUILD";
+  try {
+    const result = await artemisApi<{ url: string; webcalUrl: string }>("/api/v1/calendar-feeds", {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: {
+        guildId: session.activeGuildId,
+        scope,
+        seriesId: scope === "SERIES" ? optionalValueOf(formData, "seriesId") : undefined,
+        label: optionalValueOf(formData, "label"),
+        createdByDiscordId: session.discordUserId,
+      },
+    });
+    revalidatePath("/calendar");
+    // The link is shown once; only its hash is stored.
+    return { ok: true, message: "Calendar link created. Copy it now; it won't be shown again.", ...result };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function revokeCalendarFeedAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const feedId = valueOf(formData, "feedId");
+  try {
+    await artemisApi(`/api/v1/calendar-feeds/${encodeURIComponent(feedId)}`, {
+      method: "DELETE",
+      guildId: session.activeGuildId,
+    });
+    revalidatePath("/calendar");
+    return { ok: true, message: "Link turned off. Calendars using it stop updating." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function revokeAllPersonalFeedsAction(
+  _state: ActionState = emptyState,
+  _formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  try {
+    const result = await artemisApi<{ revoked: number }>("/api/v1/calendar-feeds/personal/revoke-all", {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: { guildId: session.activeGuildId },
+    });
+    revalidatePath("/calendar");
+    return { ok: true, message: `Turned off ${result.revoked} personal link(s). Members can make new ones from the bot.` };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
 }

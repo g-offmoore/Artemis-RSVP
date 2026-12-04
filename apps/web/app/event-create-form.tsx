@@ -3,7 +3,7 @@
 import { useActionState, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { CalendarPlus, CalendarRange } from "lucide-react";
-import { ActionState, createEventAction, createRecurringEventAction } from "./actions";
+import { ActionState, createEventAction, createRecurringEventAction, previewEventTimeAction } from "./actions";
 import { GuildSummary, ChannelSummary } from "../src/lib/artemis-api";
 
 const initialState: ActionState = { ok: false, message: "" };
@@ -35,12 +35,33 @@ export function EventCreateForm({
   const [channelsLoading, setChannelsLoading] = useState(false);
   const [selectedChannelId, setSelectedChannelId] = useState(defaultChannelId ?? "");
   const [signupOptionsExpanded, setSignupOptionsExpanded] = useState(false);
+  const searchParams = useSearchParams();
+  const prefilledDate = searchParams.get("createDate") ?? undefined;
+  // P03 quick time entry: fills the exact fields below for review.
+  const [quickWhen, setQuickWhen] = useState("");
+  const [quickMessage, setQuickMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  const [quickPending, setQuickPending] = useState(false);
+  const [dateValue, setDateValue] = useState(prefilledDate ?? "");
+  const [startValue, setStartValue] = useState("");
+  const [endValue, setEndValue] = useState("");
+
+  async function fillFromQuickWhen(form: HTMLFormElement | null) {
+    if (!form || !quickWhen.trim()) return;
+    setQuickPending(true);
+    const timeZone = String(new FormData(form).get("timezone") ?? "");
+    const result = await previewEventTimeAction(quickWhen, timeZone).finally(() => setQuickPending(false));
+    if (!result.ok) {
+      setQuickMessage({ ok: false, text: result.message });
+      return;
+    }
+    setDateValue(result.date);
+    setStartValue(result.startTime);
+    setEndValue(result.endTime);
+    setQuickMessage({ ok: true, text: `${result.description}. Check the fields below, then create.` });
+  }
 
   const [oneOffState, oneOffAction, oneOffPending] = useActionState(createEventAction, initialState);
   const [recurringState, recurringAction, recurringPending] = useActionState(createRecurringEventAction, initialState);
-
-  const searchParams = useSearchParams();
-  const prefilledDate = searchParams.get("createDate") ?? undefined;
 
   // Fetch channels from the auth-gated route handler when the guild changes.
   useEffect(() => {
@@ -166,17 +187,48 @@ export function EventCreateForm({
 
         {!isRecurring && (
           <>
+            <div className="span-all">
+              <label htmlFor="quick-when">Quick time (optional)</label>
+              <div style={{ display: "flex", gap: "0.5rem" }}>
+                <input
+                  id="quick-when"
+                  value={quickWhen}
+                  maxLength={200}
+                  placeholder='fri 6pm, or next saturday 1pm for 4h'
+                  onChange={(e) => setQuickWhen(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void fillFromQuickWhen(e.currentTarget.form);
+                    }
+                  }}
+                />
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={quickPending || !quickWhen.trim()}
+                  onClick={(e) => void fillFromQuickWhen(e.currentTarget.form)}
+                >
+                  {quickPending ? "Reading" : "Fill in"}
+                </button>
+              </div>
+              {quickMessage ? (
+                <p className={quickMessage.ok ? "form-message ok" : "form-message error"} aria-live="polite">
+                  {quickMessage.text}
+                </p>
+              ) : null}
+            </div>
             <label>
               Date
-              <input name="date" type="date" required defaultValue={prefilledDate} />
+              <input name="date" type="date" required value={dateValue} onChange={(e) => setDateValue(e.target.value)} />
             </label>
             <label>
               Starts
-              <input name="startTime" type="time" required />
+              <input name="startTime" type="time" required value={startValue} onChange={(e) => setStartValue(e.target.value)} />
             </label>
             <label>
               Ends
-              <input name="endTime" type="time" required />
+              <input name="endTime" type="time" required value={endValue} onChange={(e) => setEndValue(e.target.value)} />
             </label>
           </>
         )}

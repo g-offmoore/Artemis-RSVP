@@ -5,6 +5,7 @@ import { AllExceptionsFilter } from "./common/all-exceptions.filter.js";
 import { ApiTokenGuard } from "./common/api-token.guard.js";
 import { ZodExceptionFilter } from "./common/zod-exception.filter.js";
 import { AmbassadorsModule } from "./ambassadors/ambassadors.module.js";
+import { CalendarModule } from "./calendar/calendar.module.js";
 import { CampaignsModule } from "./campaigns/campaigns.module.js";
 import { EventsModule } from "./events/events.module.js";
 import { GuildSettingsModule } from "./guild-settings/guild-settings.module.js";
@@ -14,7 +15,7 @@ import { MetricsModule } from "./metrics/metrics.module.js";
 import { PrismaModule } from "./prisma/prisma.module.js";
 
 @Module({
-  imports: [PrismaModule, MetricsModule, AlertModule, JobsModule, EventsModule, GuildSettingsModule, AmbassadorsModule, CampaignsModule],
+  imports: [PrismaModule, MetricsModule, AlertModule, JobsModule, EventsModule, GuildSettingsModule, AmbassadorsModule, CampaignsModule, CalendarModule],
   controllers: [HealthController],
   providers: [
     {

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { BadRequestException, ExecutionContext, ForbiddenException, NotFoundException } from "@nestjs/common";
 import {
   AmbassadorGuildScopeGuard,
+  EventDraftGuildScopeGuard,
   EventGuildScopeGuard,
   GuildScopeGuard,
   PathGuildIdScopeGuard,
@@ -108,6 +109,15 @@ describe("AmbassadorGuildScopeGuard", () => {
     const prisma = { client: { ambassadorProfile: { findUnique: vi.fn().mockResolvedValue({ guildId: "g2" }) } } };
     const guard = new AmbassadorGuildScopeGuard(makeReflector(), prisma as never);
     const ctx = makeContext({ headers: { "x-artemis-guild-id": "g1" }, params: { id: "amb1" } });
+    await expect(guard.canActivate(ctx)).rejects.toThrow(ForbiddenException);
+  });
+});
+
+describe("EventDraftGuildScopeGuard (P03)", () => {
+  it("rejects confirming another guild's event preview", async () => {
+    const prisma = { client: { eventDraft: { findUnique: vi.fn().mockResolvedValue({ guildId: "g2" }) } } };
+    const guard = new EventDraftGuildScopeGuard(makeReflector(), prisma as never);
+    const ctx = makeContext({ headers: { "x-artemis-guild-id": "g1" }, params: { id: "draft1" } });
     await expect(guard.canActivate(ctx)).rejects.toThrow(ForbiddenException);
   });
 });

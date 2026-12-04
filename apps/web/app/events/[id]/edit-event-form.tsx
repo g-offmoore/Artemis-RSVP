@@ -23,6 +23,8 @@ export function EditEventForm({
   defaultStatus,
   defaultEventType,
   defaultShortageAlertHours,
+  defaultReminderOffsetsMinutes,
+  defaultReminderText,
 }: {
   eventId: string;
   defaultTitle: string;
@@ -40,6 +42,8 @@ export function EditEventForm({
   defaultStatus?: string;
   defaultEventType?: string;
   defaultShortageAlertHours?: number | null;
+  defaultReminderOffsetsMinutes?: number[];
+  defaultReminderText?: string | null;
 }) {
   const [state, formAction, pending] = useActionState(
     updateEventAction,
@@ -146,6 +150,27 @@ export function EditEventForm({
             placeholder="24 (default)"
           />
           <small className="muted">Organizer preflight DM fires N hours before start. Leave blank for system default (24h).</small>
+        </label>
+        <label>
+          Player reminders (hours before)
+          <input
+            name="attendeeReminderHours"
+            defaultValue={(defaultReminderOffsetsMinutes ?? [1440]).map((m) => m / 60).join(", ")}
+            placeholder="24, 2"
+          />
+          <small className="muted">
+            Up to 3, separated by commas. Leave blank for no reminders. Sent only if player DMs are on in Settings.
+          </small>
+        </label>
+        <label className="span-all">
+          Note added to reminders (optional)
+          <textarea
+            name="attendeeReminderText"
+            maxLength={300}
+            rows={2}
+            defaultValue={defaultReminderText ?? ""}
+            placeholder="Bring dice and a character sheet."
+          />
         </label>
         {seriesId ? (
           <fieldset className="span-all" style={{ border: "1px solid var(--border, #333)", borderRadius: "4px", padding: "0.75rem" }}>
