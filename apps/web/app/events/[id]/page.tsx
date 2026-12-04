@@ -11,6 +11,7 @@ import { AttendancePanel } from "./attendance-panel";
 import { BackupDmPanel } from "./backup-dm-panel";
 import { DiscordStatus, DiscordSyncPanel } from "./discord-sync-panel";
 import { EditEventForm } from "./edit-event-form";
+import { EventCopyPanel } from "./event-copy-panel";
 import { EligibilityRulesPanel } from "./eligibility-rules-panel";
 import { EventManagement } from "./event-management";
 import { ParticipantsPanel } from "./participants-panel";
@@ -136,6 +137,13 @@ export default async function EventPage({
         </div>
       </section>
 
+      {event.status === "DRAFT" ? (
+        <p className="form-message" role="status">
+          This is a draft. Nothing is on Discord yet and nobody can sign up. Check the details, then use{" "}
+          <strong>Publish Discord post</strong> below.
+        </p>
+      ) : null}
+
       <section className="grid">
         <div className="stat">
           <span className="muted">Participants</span>
@@ -215,6 +223,14 @@ export default async function EventPage({
         defaultShortageAlertHours={event.shortageAlertHoursBefore}
         defaultReminderOffsetsMinutes={event.attendeeReminderOffsetsMinutes}
         defaultReminderText={event.attendeeReminderText}
+      />
+
+      <EventCopyPanel
+        eventId={event.id}
+        defaultTitle={event.title}
+        defaultStartTime={toTimeInputValue(event.startAt, eventTimeZone)}
+        defaultEndTime={toTimeInputValue(event.endAt, eventTimeZone)}
+        timeZone={eventTimeZone}
       />
 
       <h2>Tables</h2>

@@ -248,3 +248,16 @@ export type CalendarFeedSummary = {
 };
 
 export type CalendarFeedList = { feeds: CalendarFeedSummary[]; personalCount: number };
+
+// P05: a reusable event setup.
+export type EventTemplateSummary = {
+  id: string;
+  name: string;
+  title: string;
+  gameSystem: string;
+  channelId?: string | null;
+  durationMinutes: number;
+  capacity?: number | null;
+  eventType: { kind?: string; name?: string };
+  updatedAt: string;
+};

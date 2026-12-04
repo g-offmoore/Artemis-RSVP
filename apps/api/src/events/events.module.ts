@@ -7,6 +7,8 @@ import { DiscordEventPostService } from "./discord-event-post.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
 import { EventDraftsController } from "./event-drafts.controller.js";
 import { EventDraftsService } from "./event-drafts.service.js";
+import { EventCopiesService } from "./event-copies.service.js";
+import { EventTemplatesController } from "./event-templates.controller.js";
 import { EventSeriesController } from "./event-series.controller.js";
 import { EventSeriesService } from "./event-series.service.js";
 import { EventsController } from "./events.controller.js";
@@ -16,7 +18,7 @@ import { MessageJobWorkerService } from "./message-job-worker.service.js";
 
 @Module({
   imports: [PrismaModule, MetricsModule, AlertModule, JobsModule],
-  controllers: [EventsController, EventSeriesController, EventDraftsController],
+  controllers: [EventsController, EventSeriesController, EventDraftsController, EventTemplatesController],
   providers: [
     EventsService,
     DiscordEventPostService,
@@ -25,6 +27,7 @@ import { MessageJobWorkerService } from "./message-job-worker.service.js";
     MessageJobWorkerService,
     EventSeriesService,
     EventDraftsService,
+    EventCopiesService,
   ],
   exports: [EventsService, DiscordEventPostService, DiscordRoleService, MessageJobsService, EventSeriesService],
 })

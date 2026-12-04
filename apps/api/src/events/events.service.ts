@@ -69,6 +69,21 @@ const backupDmPullInputSchema = z.object({
 
 type EventForAssignment = Awaited<ReturnType<EventsService["loadEventForAssignment"]>>;
 
+// P05: settings a duplicate or template carries that create() does not take
+// from callers directly.
+export type EventCopyExtras = {
+  assignmentLockOffsetMinutes?: number | null;
+  eligibilityRules?: Array<{
+    signupRole: SignupRole;
+    allowedDiscordRoleIds: string[];
+    requiredDiscordRoleIds: string[];
+    deniedDiscordRoleIds: string[];
+    requiresApproval: boolean;
+  }>;
+  auditAction?: string;
+  source?: { eventId?: string; templateId?: string };
+};
+
 @Injectable()
 export class EventsService {
   private readonly logger = new Logger(EventsService.name);
@@ -210,7 +225,10 @@ export class EventsService {
   // `options.occurrenceKey` is internal: only series generation sets it (F03).
   // A duplicate (seriesId, occurrenceKey) fails inside the transaction, before
   // any message jobs, roles, or Discord side effects are created.
-  async create(raw: unknown, options: { occurrenceKey?: string } = {}) {
+  // `options.draft` (P05) creates a DRAFT with no jobs, role or thread; those
+  // are set up by publishDraft. `options.copy` carries settings a duplicate or
+  // template brings along that the public create schema does not take.
+  async create(raw: unknown, options: { occurrenceKey?: string; draft?: boolean; copy?: EventCopyExtras } = {}) {
     const input = eventCreateSchema.parse(raw);
     if (input.endAt <= input.startAt)
       throw new BadRequestException("endAt must be after startAt");
@@ -262,14 +280,21 @@ export class EventsService {
             : {}),
           attendeeReminderText: input.attendeeReminderText ?? null,
           createdByDiscordId: input.createdByDiscordId,
+          ...(options.draft ? { status: "DRAFT" as const } : {}),
+          ...(options.copy?.assignmentLockOffsetMinutes != null
+            ? { assignmentLockOffsetMinutes: options.copy.assignmentLockOffsetMinutes }
+            : {}),
+          ...(options.copy?.eligibilityRules?.length
+            ? { eligibilityRules: { create: options.copy.eligibilityRules } }
+            : {}),
           ...(input.seriesId ? { seriesId: input.seriesId } : {}),
           ...(input.seriesId && options.occurrenceKey ? { occurrenceKey: options.occurrenceKey } : {}),
           auditLogs: {
             create: {
               guildId: input.guildId,
               actorDiscordId: input.createdByDiscordId,
-              action: "event.created",
-              afterValue: input,
+              action: options.copy?.auditAction ?? "event.created",
+              afterValue: { ...input, ...(options.copy?.source ? { copiedFrom: options.copy.source } : {}) },
             },
           },
         },
@@ -277,6 +302,43 @@ export class EventsService {
       });
     });
 
+    // Drafts get no jobs, role or thread until publishDraft.
+    if (!options.draft) await this.provision(event);
+    return event;
+  }
+
+  /**
+   * P05: publish a DRAFT. Moves it to SCHEDULED exactly once and then sets up
+   * what a normal create does (message jobs, event role, thread). Returns
+   * false when the event was not a draft, so callers can publish as usual.
+   */
+  async publishDraft(id: string, actorDiscordId: string): Promise<boolean> {
+    const moved = await this.prisma.client.event.updateMany({
+      where: { id, status: "DRAFT" },
+      data: { status: "SCHEDULED" },
+    });
+    if (moved.count === 0) return false;
+    const event = await this.prisma.client.event.findUniqueOrThrow({ where: { id }, include: { eventType: true } });
+    await this.prisma.client.auditLog.create({
+      data: { guildId: event.guildId, eventId: id, actorDiscordId, action: "event.draft_published" },
+    });
+    await this.provision(event);
+    return true;
+  }
+
+  // Message jobs, the temporary role and the private thread for a live event.
+  private async provision(event: {
+    id: string;
+    guildId: string;
+    channelId: string;
+    title: string;
+    startAt: Date;
+    endAt: Date;
+    createdByDiscordId: string;
+    shortageAlertHoursBefore: number | null;
+    assignmentLockOffsetMinutes: number | null;
+    eventType: { createsTemporaryRoles: boolean };
+  }) {
     // Schedule pre/post event message jobs after creation.
     await this.messageJobs.scheduleEventMessages({
       id: event.id,
@@ -292,7 +354,7 @@ export class EventsService {
     // ensureEventRole records a pending/failed state if Discord is unavailable and
     // sends a private DM to the organizer — never silently drops the failure.
     // K01: only when the event type uses temporary roles.
-    if (input.eventType.createsTemporaryRoles) void this.discordRole.ensureEventRole({
+    if (event.eventType.createsTemporaryRoles) void this.discordRole.ensureEventRole({
       id: event.id,
       guildId: event.guildId,
       title: event.title,
@@ -317,8 +379,6 @@ export class EventsService {
         this.logger.warn({ eventId: event.id, error: result.error }, "Event thread creation failed at event.create");
       }
     });
-
-    return event;
   }
 
   /**
@@ -562,6 +622,7 @@ export class EventsService {
     });
     if (!event) throw new NotFoundException("Event not found");
     if (event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
+    if (event.status === "DRAFT") throw new ForbiddenException("This event isn't open for signups yet.");
     // K01: switches are enforced here, not just hidden in the UI.
     const wording = eventWording(event.eventType, event.gameSystem);
     if (!wording.takesSignups) throw new ForbiddenException("This event doesn't take signups.");

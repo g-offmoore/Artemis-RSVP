@@ -985,3 +985,114 @@ export async function revokeAllPersonalFeedsAction(
     return { ok: false, message: actionErrorMessage(error) };
   }
 }
+
+// ─── P05: duplicate events and templates ────────────────────────────────────
+// Each form carries a requestId made when the form opens, so a double submit
+// or a retried request creates one copy, not two. Copies are drafts: nothing
+// goes to Discord until staff press Publish on the new event.
+
+function copyTiming(formData: FormData) {
+  const timeZone = valueOf(formData, "timezone") || defaultEventTimeZone;
+  const date = valueOf(formData, "date");
+  const startAt = parseEventDateTimeParts(date, valueOf(formData, "startTime"), timeZone);
+  const endTime = valueOf(formData, "endTime");
+  let endAt: Date | undefined;
+  if (endTime) {
+    endAt = parseEventDateTimeParts(date, endTime, timeZone);
+    if (endAt <= startAt) endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
+  }
+  return { startAt: startAt.toISOString(), endAt: endAt?.toISOString() };
+}
+
+export async function duplicateEventAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  let newId: string;
+  try {
+    const copy = await artemisApi<{ id: string }>(`/api/v1/events/${eventId}/duplicate`, {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: {
+        requestId: valueOf(formData, "requestId"),
+        actorDiscordId: session.discordUserId,
+        title: optionalValueOf(formData, "title"),
+        ...copyTiming(formData),
+      },
+    });
+    newId = copy.id;
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath("/");
+  redirect(`/events/${newId}`);
+}
+
+export async function saveTemplateAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const eventId = valueOf(formData, "eventId");
+  try {
+    const template = await artemisApi<{ name: string }>(`/api/v1/events/${eventId}/template`, {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: {
+        requestId: valueOf(formData, "requestId"),
+        actorDiscordId: session.discordUserId,
+        name: valueOf(formData, "name"),
+      },
+    });
+    revalidatePath("/templates");
+    return { ok: true, message: `Saved template "${template.name}".` };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function createFromTemplateAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const templateId = valueOf(formData, "templateId");
+  let newId: string;
+  try {
+    const event = await artemisApi<{ id: string }>(`/api/v1/event-templates/${templateId}/events`, {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: {
+        requestId: valueOf(formData, "requestId"),
+        actorDiscordId: session.discordUserId,
+        title: optionalValueOf(formData, "title"),
+        channelId: optionalValueOf(formData, "channelId"),
+        ...copyTiming(formData),
+      },
+    });
+    newId = event.id;
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath("/");
+  redirect(`/events/${newId}`);
+}
+
+export async function deleteTemplateAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  try {
+    await artemisApi(`/api/v1/event-templates/${valueOf(formData, "templateId")}`, {
+      method: "DELETE",
+      guildId: session.activeGuildId,
+    });
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+  revalidatePath("/templates");
+  return { ok: true, message: "Template deleted." };
+}

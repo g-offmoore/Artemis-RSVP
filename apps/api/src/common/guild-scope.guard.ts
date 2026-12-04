@@ -180,6 +180,21 @@ export class EventDraftGuildScopeGuard extends ResourceGuildScopeGuard {
   }
 }
 
+@Injectable()
+export class EventTemplateGuildScopeGuard extends ResourceGuildScopeGuard {
+  constructor(reflector: Reflector, prisma: PrismaService) {
+    super(reflector, prisma, "Template");
+  }
+
+  protected async loadResourceGuildId(id: string): Promise<string | null> {
+    const template = await this.prisma.client.eventTemplate.findUnique({
+      where: { id },
+      select: { guildId: true },
+    });
+    return template?.guildId ?? null;
+  }
+}
+
 /**
  * For routes keyed directly by guildId via a `:guildId` path param and/or a `guildId`
  * query param (e.g. GuildSettings' GET ?guildId= / PATCH :guildId).

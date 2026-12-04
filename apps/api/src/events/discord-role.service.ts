@@ -536,7 +536,8 @@ export class DiscordRoleService {
     const eventsWithoutThread = await this.prisma.client.event.findMany({
       where: {
         discordThreadId: null,
-        status: { notIn: ["CANCELLED", "ARCHIVED"] },
+        // P05: drafts get their thread when they are published.
+        status: { notIn: ["DRAFT", "CANCELLED", "ARCHIVED"] },
         createdAt: { lte: fifteenMinutesAgo },
         threadRetryCount: { lt: 3 },
       },

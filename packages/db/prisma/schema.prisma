@@ -842,3 +842,44 @@ model AuditLog {
   @@index([eventId, createdAt])
 }
 
+
+// P05: a reusable event setup. Holds configuration only: never people,
+// signups, or Discord message/thread/role ids. `eventType` is a snapshot of
+// signup settings and `eligibilityRules` of role gates; both are parsed with
+// the domain schemas when a template is used.
+model EventTemplate {
+  id                             String   @id @default(cuid())
+  guildId                        String
+  name                           String
+  title                          String
+  description                    String?
+  imageUrl                       String?
+  gameSystem                     String
+  channelId                      String?
+  durationMinutes                Int
+  capacity                       Int?
+  shortageAlertHoursBefore       Int?
+  assignmentLockOffsetMinutes    Int?
+  attendeeReminderOffsetsMinutes Int[]    @default([1440])
+  attendeeReminderText           String?
+  eventType                      Json
+  eligibilityRules               Json     @default("[]")
+  createdByDiscordId             String
+  createdAt                      DateTime @default(now())
+  updatedAt                      DateTime @updatedAt
+
+  @@unique([guildId, name])
+}
+
+// P05: idempotency keys for duplicate / save-template / use-template. A
+// retried request with the same key returns the first result.
+model EventCopyRequest {
+  guildId   String
+  requestId String
+  action    String
+  // Null while the request is in progress.
+  resultId  String?
+  createdAt DateTime @default(now())
+
+  @@id([guildId, requestId])
+}
