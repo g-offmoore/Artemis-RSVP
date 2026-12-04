@@ -9,6 +9,7 @@ import {
   Param,
   Post,
   Query,
+  Res,
   UseGuards,
 } from "@nestjs/common";
 import { CalendarFeedGuildScopeGuard } from "../common/guild-scope.guard.js";
@@ -73,14 +74,19 @@ export class CalendarPublicController {
   constructor(private readonly feeds: CalendarFeedsService) {}
 
   @Get(":file")
-  @Header("content-type", "text/calendar; charset=utf-8")
-  @Header("cache-control", "private, max-age=300")
   @Header("x-robots-tag", "noindex")
   @Header("referrer-policy", "no-referrer")
-  feed(@Param("file") file: string) {
-    return this.feeds.renderFeed(file);
+  async feed(@Param("file") file: string, @Res({ passthrough: true }) reply: HeaderReply) {
+    const body = await this.feeds.renderFeed(file);
+    // Set only once the feed exists: a 404 is sent by the error filter as
+    // JSON, which Fastify refuses to send under a text/calendar type.
+    reply.header("content-type", "text/calendar; charset=utf-8");
+    reply.header("cache-control", "private, max-age=300");
+    return body;
   }
 }
+
+type HeaderReply = { header(name: string, value: string): unknown };
 
 function requireGuild(guildId: string | undefined): string {
   if (!guildId) throw new BadRequestException("guildId is required");

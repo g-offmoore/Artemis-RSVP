@@ -237,3 +237,20 @@ describe("CalendarFeedsController (P04)", () => {
     expect(() => controller.personalStatus(undefined, "222222")).toThrow(BadRequestException);
   });
 });
+
+describe("CalendarPublicController (P04)", () => {
+  it("sets the calendar type only for a feed that exists", async () => {
+    const { CalendarPublicController } = await import("./calendar-feeds.controller.js");
+    const header = vi.fn();
+    const ok = new CalendarPublicController({ renderFeed: vi.fn().mockResolvedValue("BEGIN:VCALENDAR") } as never);
+    await expect(ok.feed("x.ics", { header })).resolves.toBe("BEGIN:VCALENDAR");
+    expect(header).toHaveBeenCalledWith("content-type", "text/calendar; charset=utf-8");
+
+    header.mockClear();
+    const missing = new CalendarPublicController({
+      renderFeed: vi.fn().mockRejectedValue(new NotFoundException("Calendar not found")),
+    } as never);
+    await expect(missing.feed("x.ics", { header })).rejects.toThrow(NotFoundException);
+    expect(header).not.toHaveBeenCalled();
+  });
+});
