@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -21,6 +22,8 @@ import {
   assignmentDeliveryKey,
   buildSignupView,
   rsvpConfirmationDeliveryKey,
+  eventKindPreset,
+  eventWording,
 } from "@artemis/domain";
 import { z } from "zod";
 import { AlertService } from "../common/alert.service.js";
@@ -29,6 +32,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { MessageJobsService } from "./message-jobs.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
 import { createEventType, resolveOwnedEventType } from "./event-type.util.js";
+import { joinStatus, lockEventForCapacity, promoteWaitlist, takenSpots, usesCapacity } from "./event-capacity.js";
 
 const attendanceInputSchema = z.object({
   actorDiscordId: z.string().min(1),
@@ -234,8 +238,9 @@ export class EventsService {
 
     // EventType + Event are created together so a failure partway through never
     // leaves an orphaned EventType row with no owning event.
+    const gameSystem = input.gameSystem ?? eventKindPreset(input.eventType.kind).defaultGameSystem;
     const event = await this.prisma.client.$transaction(async (tx) => {
-      const eventType = await createEventType(tx, input.guildId, input.eventType, input.gameSystem);
+      const eventType = await createEventType(tx, input.guildId, input.eventType, gameSystem);
       return tx.event.create({
         data: {
           guildId: input.guildId,
@@ -244,7 +249,8 @@ export class EventsService {
           description: input.description,
           imageUrl: input.imageUrl,
           eventTypeId: eventType.id,
-          gameSystem: input.gameSystem,
+          gameSystem,
+          capacity: input.capacity ?? null,
           startAt: input.startAt,
           endAt: input.endAt,
           signupOpensAt: input.signupOpensAt,
@@ -285,7 +291,8 @@ export class EventsService {
     // §12.7: Create the temporary Discord player role at event creation, not publish.
     // ensureEventRole records a pending/failed state if Discord is unavailable and
     // sends a private DM to the organizer — never silently drops the failure.
-    void this.discordRole.ensureEventRole({
+    // K01: only when the event type uses temporary roles.
+    if (input.eventType.createsTemporaryRoles) void this.discordRole.ensureEventRole({
       id: event.id,
       guildId: event.guildId,
       title: event.title,
@@ -347,6 +354,7 @@ export class EventsService {
       description?: string | null;
       imageUrl?: string | null;
       gameSystem?: string;
+      capacity?: number | null;
       startAt?: Date;
       endAt?: Date;
       shortageAlertHoursBefore?: number | null;
@@ -358,6 +366,7 @@ export class EventsService {
       updates.description = input.description;
     if (input.imageUrl !== undefined) updates.imageUrl = input.imageUrl;
     if (input.gameSystem !== undefined) updates.gameSystem = input.gameSystem;
+    if (input.capacity !== undefined) updates.capacity = input.capacity;
     if (input.startAt !== undefined) updates.startAt = input.startAt;
     if (input.endAt !== undefined) updates.endAt = input.endAt;
     if ("shortageAlertHoursBefore" in input) updates.shortageAlertHoursBefore = input.shortageAlertHoursBefore ?? null;
@@ -384,6 +393,18 @@ export class EventsService {
         },
       },
     });
+
+    // K01: a larger capacity lets people off the waitlist. A smaller one never
+    // removes anyone; it only stops new people getting a spot.
+    if ("capacity" in updates) {
+      const withType = await this.prisma.client.event.findUnique({
+        where: { id },
+        include: { eventType: { select: { requiresTableAssignment: true, usesWaitlist: true } } },
+      });
+      if (withType && usesCapacity(withType)) {
+        await this.prisma.client.$transaction((tx) => this.promoteWaitlistIn(tx, withType));
+      }
+    }
 
     // Reschedule pending message jobs if time or alert offset changed.
     if (
@@ -541,6 +562,15 @@ export class EventsService {
     });
     if (!event) throw new NotFoundException("Event not found");
     if (event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
+    // K01: switches are enforced here, not just hidden in the UI.
+    const wording = eventWording(event.eventType, event.gameSystem);
+    if (!wording.takesSignups) throw new ForbiddenException("This event doesn't take signups.");
+    if (input.signupRole === "TABLE_DM" && !wording.hostsEnabled) {
+      throw new ForbiddenException(`This event doesn't take ${wording.host} signups.`);
+    }
+    if (input.signupRole === "BACKUP_DM" && !(wording.hostsEnabled && wording.seated)) {
+      throw new ForbiddenException(`This event doesn't use backup ${wording.hosts}.`);
+    }
     checkRegistrationWindow(event);
     const guildSettings = await this.prisma.client.guildSettings.findUnique({
       where: { guildId: event.guildId },
@@ -562,9 +592,7 @@ export class EventsService {
       throw new ForbiddenException(eligibility.reason);
     }
 
-    const selectedCategory = usesDndCategories(event.gameSystem)
-      ? input.selectedCategory
-      : ("MIXED" as const);
+    const selectedCategory = wording.usesCategories ? input.selectedCategory : ("MIXED" as const);
 
     const result = await this.prisma.client.$transaction(async (tx) => {
       // Enforce RSVP role exclusivity (rules.md §4.1, §5.3, §7.2):
@@ -590,14 +618,23 @@ export class EventsService {
 
         if (incomingIsPlayer && existingIsDm) {
           throw new ForbiddenException(
-            "You are already registered as a DM for this event. A DM cannot also sign up as a player.",
+            `You're a ${wording.host} for this event, so you can't also sign up as a ${wording.attendee.toLowerCase()}.`,
           );
         }
         if (incomingIsDm && existingIsPlayer) {
           throw new ForbiddenException(
-            "You are already registered as a player for this event. Use the change-role flow to switch to DM.",
+            `You're signed up as a ${wording.attendee.toLowerCase()}. Cancel that first to become a ${wording.host}.`,
           );
         }
+      }
+
+      // K01: without table seating, a capacity decides who gets a spot. An
+      // active signup keeps its status; a new or returning one is placed now.
+      const joining = !existingRsvp || existingRsvp.status === "CANCELLED";
+      let rsvpStatus: "GOING" | "WAITLISTED" = existingRsvp?.status === "WAITLISTED" ? "WAITLISTED" : "GOING";
+      if (joining && usesCapacity(event)) {
+        await lockEventForCapacity(tx, eventId);
+        rsvpStatus = await joinStatus(tx, event, input.discordUserId, 1);
       }
 
       const profile = await tx.playerProfile.upsert({
@@ -632,13 +669,14 @@ export class EventsService {
           playerProfileId: profile.id,
           selectedCategory,
           signupRole: input.signupRole,
+          status: rsvpStatus,
           partyKey: input.discordUserId,
           source: input.source,
         },
         update: {
           selectedCategory,
           signupRole: input.signupRole,
-          status: "GOING",
+          status: rsvpStatus,
           // A cancelled signup coming back is a new signup (P02 confirmation).
           ...(existingRsvp?.status === "CANCELLED" ? { signupVersion: { increment: 1 } } : {}),
         },
@@ -738,6 +776,9 @@ export class EventsService {
     if (event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
     if (!event.eventType.allowsGuests) throw new ForbiddenException("This event does not allow guests.");
     checkRegistrationWindow(event);
+    if (!event.eventType.allowsNameOnlyWalkIns && input.guests.some((g) => !g.discordUserId)) {
+      throw new BadRequestException("Guests for this event need a Discord account.");
+    }
     if (input.guests.length > event.eventType.maxGuestsPerRsvp) {
       throw new BadRequestException(
         `This event allows at most ${event.eventType.maxGuestsPerRsvp} guests`,
@@ -755,7 +796,20 @@ export class EventsService {
     });
     if (!rsvp) throw new NotFoundException("RSVP not found");
 
-    return this.prisma.client.$transaction(async (tx) => {
+    const result = await this.prisma.client.$transaction(async (tx) => {
+      // K01: guests take spots too. Someone on the waitlist may list guests;
+      // they all need room when the party is moved off the waitlist.
+      const capped = usesCapacity(event) ? event : null;
+      if (capped && rsvp.status === "GOING") {
+        await lockEventForCapacity(tx, eventId);
+        const taken = await takenSpots(tx, eventId, discordUserId);
+        const free = capped.capacity - taken - 1;
+        if (input.guests.length > free) {
+          throw new ConflictException(
+            free <= 0 ? "There's no room for guests right now." : `There's room for ${free} more right now.`,
+          );
+        }
+      }
       await tx.eventParticipant.deleteMany({
         where: { eventId, rsvpId: rsvp.id, participantType: "GUEST" },
       });
@@ -808,11 +862,43 @@ export class EventsService {
         },
       });
 
+      // Fewer guests can free spots for people waiting.
+      if (capped) await this.promoteWaitlistIn(tx, capped);
+
       return tx.rSVP.findUnique({
         where: { id: rsvp.id },
         include: { participants: true },
       });
     });
+    return result;
+  }
+
+  // K01: seating runs only for event types that seat people at groups.
+  private async requireSeating(eventId: string) {
+    const event = await this.prisma.client.event.findUnique({
+      where: { id: eventId },
+      select: { gameSystem: true, eventType: true },
+    });
+    if (!event) throw new NotFoundException("Event not found");
+    const wording = eventWording(event.eventType, event.gameSystem);
+    if (!wording.seated) {
+      throw new BadRequestException(`This event doesn't assign people to ${wording.groups}.`);
+    }
+  }
+
+  // K01: fill free spots from the waitlist and give promoted people access.
+  private async promoteWaitlistIn(
+    tx: Parameters<Parameters<PrismaService["client"]["$transaction"]>[0]>[0],
+    event: Parameters<typeof promoteWaitlist>[1],
+  ) {
+    await lockEventForCapacity(tx, event.id);
+    const settings = await tx.guildSettings.findUnique({
+      where: { guildId: event.guildId },
+      select: { attendeeDmsEnabled: true },
+    });
+    const promoted = await promoteWaitlist(tx, event, { confirmations: Boolean(settings?.attendeeDmsEnabled) });
+    for (const userId of promoted) void this.discordRole.syncMembership(event.id, userId);
+    return promoted;
   }
 
   // P01: the actor's own signup, projected for player-facing surfaces. Only the
@@ -821,7 +907,7 @@ export class EventsService {
   async mySignupView(eventId: string, discordUserId: string) {
     const event = await this.prisma.client.event.findUnique({
       where: { id: eventId },
-      include: { eventType: { select: { allowsGuests: true } } },
+      include: { eventType: true },
     });
     if (!event) throw new NotFoundException("Event not found");
 
@@ -878,6 +964,7 @@ export class EventsService {
         assignmentLockedAt: event.assignmentLockedAt,
         assignmentLockOffsetMinutes: event.assignmentLockOffsetMinutes,
         allowsGuests: event.eventType.allowsGuests,
+        eventType: event.eventType,
       },
       rsvp: rsvp
         ? { status: rsvp.status, signupRole: rsvp.signupRole, selectedCategory: rsvp.selectedCategory }
@@ -941,6 +1028,7 @@ export class EventsService {
   async cancelRsvp(eventId: string, discordUserId: string) {
     const event = await this.prisma.client.event.findUnique({
       where: { id: eventId },
+      include: { eventType: { select: { requiresTableAssignment: true, usesWaitlist: true } } },
     });
     if (!event) throw new NotFoundException("Event not found");
 
@@ -982,6 +1070,12 @@ export class EventsService {
     // Dispatch rechecks participation too, so a job already claimed is skipped.
     await this.messageJobs.cancelOptionalDeliveries(eventId, discordUserId);
 
+    // K01: a freed spot goes to the next person waiting.
+    if (usesCapacity(event)) {
+      const capped = event;
+      await this.prisma.client.$transaction((tx) => this.promoteWaitlistIn(tx, capped));
+    }
+
     // §12.7 / F04: revoke Discord access unless the user still has another
     // reason for it (for example hosting a table). Cancel always succeeds.
     void this.discordRole.syncMembership(eventId, discordUserId);
@@ -1004,6 +1098,10 @@ export class EventsService {
     });
     if (!event) throw new NotFoundException("Event not found");
     if (event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
+    const wording = eventWording(event.eventType, event.gameSystem);
+    if (!wording.hostsEnabled) {
+      throw new ForbiddenException(`This event doesn't take ${wording.host} signups.`);
+    }
     checkRegistrationWindow(event);
 
     // TODO(product-feedback): This is occurrence-specific table registration,
@@ -1035,14 +1133,12 @@ export class EventsService {
       // Only a pure PLAYER RSVP (no DM intent) conflicts with TABLE_DM registration.
       if (existingPlayerRsvp.signupRole === "PLAYER") {
         throw new ForbiddenException(
-          "You are already registered as a player for this event. A player cannot also register as a DM.",
+          `You're signed up as a ${wording.attendee.toLowerCase()} for this event, so you can't also be a ${wording.host}.`,
         );
       }
     }
 
-    const tableType = usesDndCategories(event.gameSystem)
-      ? input.tableType
-      : ("MIXED" as const);
+    const tableType = wording.usesCategories ? input.tableType : ("MIXED" as const);
     const effectiveInput = { ...input, tableType };
 
     const ambassador = await this.prisma.client.ambassadorProfile.upsert({
@@ -1324,6 +1420,7 @@ export class EventsService {
   }
 
   async runAssignments(eventId: string, actorDiscordId: string) {
+    await this.requireSeating(eventId);
     const eventData = await this.loadEventForAssignment(eventId);
     const isLocked = Boolean(eventData.assignmentLockedAt);
 
@@ -1363,6 +1460,7 @@ export class EventsService {
   // This prevents confirming stale projected state.
   async lockAssignments(eventId: string, raw: unknown) {
     const input = lockAssignmentsInputSchema.parse(raw);
+    await this.requireSeating(eventId);
 
     const eventData = await this.loadEventForAssignment(eventId);
     if (eventData.assignmentLockedAt) {
@@ -1457,6 +1555,8 @@ export class EventsService {
       where: { id: eventId },
       select: {
         title: true,
+        gameSystem: true,
+        eventType: true,
         discordThreadId: true,
         tables: { select: { id: true, title: true, ambassadorProfile: { select: { displayName: true } } } },
         participants: { select: { id: true, displayName: true } },
@@ -1481,11 +1581,12 @@ export class EventsService {
       }
     }
 
-    const lines: string[] = [`**Table Assignments — ${event.title}**\n`];
+    const w = eventWording(event.eventType, event.gameSystem);
+    const lines: string[] = [`**Seating for ${event.title}**\n`];
     for (const [tableId, names] of seatedByTable) {
       const table = tableById.get(tableId);
       const dmLine = table?.ambassadorProfile?.displayName
-        ? ` (DM: ${table.ambassadorProfile.displayName})`
+        ? ` (${w.host}: ${table.ambassadorProfile.displayName})`
         : "";
       lines.push(`**${table?.title ?? tableId}**${dmLine}`);
       lines.push(names.map((n) => `— ${n}`).join("\n"));
@@ -1923,8 +2024,12 @@ export class EventsService {
     const input = attendanceInputSchema.parse(raw);
     const event = await this.prisma.client.event.findUnique({
       where: { id: eventId },
+      include: { eventType: { select: { requiresAttendanceConfirmation: true } } },
     });
     if (!event) throw new NotFoundException("Event not found");
+    if (!event.eventType.requiresAttendanceConfirmation) {
+      throw new ForbiddenException("Attendance tracking is off for this event.");
+    }
 
     return this.prisma.client.$transaction(async (tx) => {
       for (const record of input.records) {
@@ -2005,10 +2110,6 @@ export class EventsService {
 
 }
 
-function usesDndCategories(gameSystem: string) {
-  const value = gameSystem.trim().toLowerCase();
-  return value === "d&d" || value === "dnd" || value.includes("dungeons");
-}
 
 function checkRegistrationWindow(event: {
   signupOpensAt: Date | null;

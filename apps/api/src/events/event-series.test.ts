@@ -18,7 +18,10 @@ describe("eventSeriesCreateSchema", () => {
     expect(result.recurrenceRule).toBe("WEEKLY:FRI");
     expect(result.defaultStartHour).toBe(18);
     expect(result.defaultDurationMinutes).toBe(240);
-    expect(result.defaultGameSystem).toBe("D&D");
+    // K01: the game name defaults from the kind when the series is created.
+    expect(result.defaultGameSystem).toBeUndefined();
+    expect(result.eventType.kind).toBe("TTRPG");
+    expect(result.eventType.requiresTableAssignment).toBe(true);
   });
 
   it("rejects monthly recurrence", () => {

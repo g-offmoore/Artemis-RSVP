@@ -71,9 +71,9 @@ export function personalFeedEntry(row: PersonalFeedRow): IcsEvent {
   let yourPart: string;
   if (hosting) yourPart = `You're running: ${hostedTableTitle}`;
   else if (!signupActive) yourPart = "You're no longer signed up.";
-  else if (seated) yourPart = `Your table: ${seat?.tableTitle ?? "assigned"}`;
+  else if (seated) yourPart = `Your seat: ${seat?.tableTitle ?? "assigned"}`;
   else if (waitlisted) yourPart = "You're on the waitlist.";
-  else yourPart = "Tables are posted closer to the start.";
+  else yourPart = "You're signed up.";
 
   // Each part only ever increases, so the sum does too: a re-signup raises
   // signupVersion by one (+3), which outweighs the cancel flag (-1) and an

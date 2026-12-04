@@ -50,6 +50,8 @@ export class DiscordEventPostService {
       include: {
         tables: true,
         participants: true,
+        // K01: waitlisted signups are left out of the public counts.
+        rsvps: { select: { id: true, status: true } },
         eventType: true,
       },
     });

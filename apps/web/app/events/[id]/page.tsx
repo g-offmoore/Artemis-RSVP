@@ -184,6 +184,7 @@ export default async function EventPage({
         status={event.status}
         assignmentLockedAt={event.assignmentLockedAt}
         roles={event.roles}
+        eventType={event.eventType}
       />
 
       <DiscordSyncPanel
@@ -198,6 +199,7 @@ export default async function EventPage({
         eventId={event.id}
         defaultTitle={event.title}
         defaultGameSystem={event.gameSystem}
+        defaultCapacity={event.capacity}
         defaultDate={toDateInputValue(event.startAt, eventTimeZone)}
         defaultStartTime={toTimeInputValue(event.startAt, eventTimeZone)}
         defaultEndTime={toTimeInputValue(event.endAt, eventTimeZone)}
@@ -271,11 +273,13 @@ export default async function EventPage({
         tables={event.tables}
       />
 
-      <AttendancePanel
-        eventId={event.id}
-        participants={event.participants}
-        isLocked={Boolean(event.assignmentLockedAt)}
-      />
+      {event.eventType?.requiresAttendanceConfirmation !== false ? (
+        <AttendancePanel
+          eventId={event.id}
+          participants={event.participants}
+          isLocked={Boolean(event.assignmentLockedAt)}
+        />
+      ) : null}
 
       <EligibilityRulesPanel
         eventId={event.id}

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { EventTypeOverrides } from "@artemis/domain";
+import { eventKindPreset, type EventTypeOverrides } from "@artemis/domain";
 import type { PrismaService } from "../prisma/prisma.service.js";
 
 export type PrismaTx = Parameters<Parameters<PrismaService["client"]["$transaction"]>[0]>[0];
@@ -22,7 +22,11 @@ export async function createEventType(
     data: {
       guildId,
       key: `evt-${randomUUID()}`,
-      name: overrides.name ?? "D&D Session Night",
+      name: overrides.name ?? eventKindPreset(overrides.kind).name,
+      kind: overrides.kind,
+      attendeeLabel: overrides.attendeeLabel ?? null,
+      hostLabel: overrides.hostLabel ?? null,
+      groupLabel: overrides.groupLabel ?? null,
       requiresRsvp: overrides.requiresRsvp,
       allowsGuests: overrides.allowsGuests,
       maxGuestsPerRsvp: overrides.maxGuestsPerRsvp,

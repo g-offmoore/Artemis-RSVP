@@ -1,23 +1,12 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { EVENT_KIND_PRESETS, type EventKind } from "@artemis/domain/event-kinds";
 import { EventTypeConfig } from "../../../src/lib/artemis-api";
+import { KindSelect, KindSettingsFields, isKnownKind } from "../../event-kind-fields";
 import { updateEventTypeAction, ActionState } from "../../actions";
 
 const emptyState: ActionState = { ok: false, message: "" };
-
-const BOOL_FIELDS: Array<{ key: keyof EventTypeConfig; label: string; description: string }> = [
-  { key: "requiresRsvp", label: "Requires RSVP", description: "Players must RSVP to join" },
-  { key: "allowsGuests", label: "Allows guests", description: "Players may bring additional guests" },
-  { key: "requiresAmbassadors", label: "Requires ambassadors", description: "Tables need a registered ambassador/DM" },
-  { key: "requiresTableAssignment", label: "Table assignment", description: "Run table-assignment algorithm" },
-  { key: "usesPlayerCategories", label: "Player categories", description: "Normal/Heroic tier distinction" },
-  { key: "createsTemporaryRoles", label: "Temporary Discord roles", description: "Create and assign per-event Discord roles" },
-  { key: "requiresAttendanceConfirmation", label: "Attendance confirmation", description: "Collect attendance records after the event" },
-  { key: "sendsFeedbackPrompts", label: "Feedback prompts", description: "Send post-event feedback requests" },
-  { key: "usesWaitlist", label: "Waitlist", description: "Allow waitlisting when tables are full" },
-  { key: "allowsNameOnlyWalkIns", label: "Name-only walk-ins", description: "Accept walk-ins without a Discord account" },
-] as const;
 
 export function SignupOptionsPanel({
   eventId,
@@ -27,13 +16,17 @@ export function SignupOptionsPanel({
   current: EventTypeConfig;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const savedKind: EventKind = isKnownKind(current.kind) ? current.kind : "TTRPG";
+  const [kind, setKind] = useState<EventKind>(savedKind);
   const [state, action, pending] = useActionState(updateEventTypeAction, emptyState);
 
   const summary = [
-    current.requiresRsvp ? "RSVP" : null,
-    current.allowsGuests ? `guests (max ${current.maxGuestsPerRsvp})` : "no guests",
+    EVENT_KIND_PRESETS[savedKind].name,
+    current.requiresRsvp ? "signups" : "no signups",
+    current.allowsGuests ? `guests (up to ${current.maxGuestsPerRsvp})` : "no guests",
     current.usesWaitlist ? "waitlist" : null,
-    current.requiresAmbassadors ? "ambassadors" : null,
+    current.requiresAmbassadors ? "hosts" : null,
+    current.requiresTableAssignment ? "seating" : null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -41,7 +34,7 @@ export function SignupOptionsPanel({
   return (
     <section>
       <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1rem" }}>
-        <h2 style={{ margin: 0 }}>Signup Options</h2>
+        <h2 style={{ margin: 0 }}>Signup settings</h2>
         <button
           className="button secondary"
           type="button"
@@ -61,52 +54,10 @@ export function SignupOptionsPanel({
       {expanded && (
         <form action={action} style={{ padding: "1rem", background: "var(--color-surface, #1a1a2e)", borderRadius: "4px" }}>
           <input type="hidden" name="eventId" value={eventId} />
-          <input type="hidden" name="_signupOptionsSubmitted" value="1" />
-
           <div className="field" style={{ marginBottom: "1rem" }}>
-            <label>
-              Signup profile name
-              <input
-                name="eventTypeName"
-                defaultValue={current.name}
-                maxLength={120}
-                placeholder="D&D Session Night"
-                style={{ marginTop: "0.25rem" }}
-              />
-            </label>
+            <KindSelect value={kind} onChange={setKind} />
           </div>
-
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(18rem, 1fr))", gap: "0.5rem 1.5rem", marginBottom: "1rem" }}>
-            {BOOL_FIELDS.map(({ key, label, description }) => (
-              <label key={key} style={{ display: "flex", gap: "0.5rem", alignItems: "flex-start", fontSize: "0.875rem" }}>
-                <input
-                  type="checkbox"
-                  name={key}
-                  value="true"
-                  defaultChecked={current[key] as boolean}
-                  style={{ marginTop: "0.1rem", flexShrink: 0 }}
-                />
-                <span>
-                  {label}
-                  <span className="muted" style={{ display: "block", fontSize: "0.8rem" }}>{description}</span>
-                </span>
-              </label>
-            ))}
-          </div>
-
-          <div className="field" style={{ marginBottom: "1rem" }}>
-            <label>
-              Max guests per RSVP
-              <input
-                name="maxGuestsPerRsvp"
-                type="number"
-                min={0}
-                max={20}
-                defaultValue={current.maxGuestsPerRsvp}
-                style={{ width: "6rem", marginLeft: "0.75rem" }}
-              />
-            </label>
-          </div>
+          <KindSettingsFields key={kind} kind={kind} current={current} />
 
           {state.message && (
             <p className={state.ok ? "success" : "error"} style={{ margin: "0.5rem 0" }}>
@@ -114,7 +65,7 @@ export function SignupOptionsPanel({
             </p>
           )}
           <button type="submit" disabled={pending} className="button secondary">
-            {pending ? "Saving…" : "Save signup options"}
+            {pending ? "Saving…" : "Save signup settings"}
           </button>
         </form>
       )}

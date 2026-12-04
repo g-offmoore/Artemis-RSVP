@@ -207,6 +207,14 @@ model GuildSettings {
   updatedAt                DateTime @updatedAt
 }
 
+enum EventKind {
+  TTRPG
+  GAME_NIGHT
+  TOURNAMENT
+  CLASS
+  RSVP
+}
+
 enum CalendarFeedScope {
   GUILD
   SERIES
@@ -286,6 +294,12 @@ model EventType {
   usesWaitlist                   Boolean       @default(true)
   allowsNameOnlyWalkIns          Boolean       @default(true)
   defaultGameSystem              String        @default("D&D")
+  // K01: preset that sets the words and switch defaults. Labels override the
+  // preset's words; "singular/plural" is allowed for irregular plurals.
+  kind                           EventKind     @default(TTRPG)
+  attendeeLabel                  String?
+  hostLabel                      String?
+  groupLabel                     String?
   events                         Event[]
   series                         EventSeries[]
   createdAt                      DateTime      @default(now())
@@ -325,6 +339,8 @@ model EventSeries {
   defaultStartHour       Int       @default(18)
   defaultStartMinute     Int       @default(0)
   defaultDurationMinutes       Int       @default(240)
+  // K01: copied to each occurrence's capacity.
+  defaultCapacity              Int?
   // Configurable shortage-alert offset. When set, the PREFLIGHT organizer DM fires
   // this many hours before event start instead of the system default (24h).
   shortageAlertHoursBefore     Int?
@@ -388,6 +404,8 @@ model Event {
   // P04: calendar feed revision. Incremented when anything shown in a
   // calendar entry changes (title, description, time, cancellation).
   calendarSequence            Int                  @default(0)
+  // K01: signup limit for events without table seating. Null = no limit.
+  capacity                    Int?
   feedbackWindowHours         Int                  @default(72)
   assignmentNotifiedAt        DateTime?
   lockedAt                    DateTime?

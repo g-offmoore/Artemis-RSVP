@@ -139,13 +139,13 @@ describe("panel notification controls (P02)", () => {
     expect(signupPanelButtons(v).flat().map((b) => b.customId)).toEqual(
       expect.arrayContaining(["panel-remind:e1:off", "panel-dms:e1:off"]),
     );
-    expect(signupPanelText(v, (i) => i)).toContain("Reminders for this event: on.");
+    expect(signupPanelText(v, (i) => i)).toContain("Reminders for this event are on.");
   });
 
   it("muted and opted-out states offer the reverse", () => {
     const v = view({ notifications: { available: true, optionalDms: false, eventMuted: true } });
     expect(v.actions).toEqual(expect.arrayContaining(["UNMUTE_REMINDERS", "OPTIONAL_DMS_ON"]));
-    expect(signupPanelText(v, (i) => i)).toContain("You'll still get table assignment messages");
+    expect(signupPanelText(v, (i) => i)).toContain("You'll still hear about your table");
   });
 
   it("shows nothing when the server has attendee DMs off", () => {

@@ -11,6 +11,8 @@ import {
   retryEventRoleAction,
   runAssignmentsAction,
 } from "../../actions";
+import { capitalize, eventWording } from "@artemis/domain/event-kinds";
+import type { EventTypeConfig } from "../../../src/lib/artemis-api";
 
 const initialState: ActionState = { ok: false, message: "" };
 
@@ -32,9 +34,11 @@ export function EventManagement({
   status,
   assignmentLockedAt,
   roles,
+  eventType,
 }: {
   eventId: string;
   gameSystem: string;
+  eventType?: EventTypeConfig;
   messageId?: string;
   status: string;
   assignmentLockedAt?: string;
@@ -64,7 +68,7 @@ export function EventManagement({
     retryEventRoleAction,
     initialState,
   );
-  const vocabulary = eventVocabulary(gameSystem);
+  const w = eventWording(eventType, gameSystem);
   const playerRole = roles?.find((r) => r.roleType === "PLAYER");
   const roleFailed = playerRole && !playerRole.discordRoleId && playerRole.failedAt;
   const rolePending = playerRole && !playerRole.discordRoleId && !playerRole.failedAt;
@@ -77,10 +81,13 @@ export function EventManagement({
         <div>
           <h2 id="manage-event-heading">Manage Event</h2>
           <p className="muted">
-            Update table coverage and assignment state without leaving the
-            dashboard.
+            {w.seated
+              ? `Add ${w.groups}, run seating, and update the Discord post.`
+              : "Update the Discord post or cancel the event."}
           </p>
         </div>
+        {w.seated ? (
+        <>
         <form action={assignmentAction}>
           <input type="hidden" name="eventId" value={eventId} />
           <button
@@ -112,6 +119,8 @@ export function EventManagement({
             {lockPending ? "Locking…" : isLocked ? "Assignments locked" : "Lock assignments"}
           </button>
         </form>
+        </>
+        ) : null}
         {messageId ? (
           <form action={publishAction}>
             <input type="hidden" name="eventId" value={eventId} />
@@ -198,18 +207,18 @@ export function EventManagement({
         </p>
       )}
 
+      {w.hostsEnabled ? (
       <form className="form-grid compact" action={tableAction}>
         <input type="hidden" name="eventId" value={eventId} />
-        <input type="hidden" name="gameSystem" value={gameSystem} />
         <label>
-          Table title
+          {capitalize(w.group)} name
           <input
             name="title"
             maxLength={120}
-            placeholder={`${vocabulary.hostSingular}'s Table`}
+            placeholder={`${w.host}'s ${w.group}`}
           />
         </label>
-        {vocabulary.usesDndCategories ? (
+        {w.usesCategories ? (
           <label>
             Type
             <select name="tableType" defaultValue="MIXED">
@@ -218,9 +227,7 @@ export function EventManagement({
               <option value="MIXED">Mixed</option>
             </select>
           </label>
-        ) : (
-          <input type="hidden" name="tableType" value="MIXED" />
-        )}
+        ) : null}
         <label>
           Soft cap
           <input
@@ -250,7 +257,7 @@ export function EventManagement({
             <Plus size={16} />
             {tablePending
               ? "Registering"
-              : `Register ${vocabulary.hostSingular} table`}
+              : `Add a ${w.group}`}
           </button>
           {tableState.message ? (
             <p
@@ -263,6 +270,7 @@ export function EventManagement({
           ) : null}
         </div>
       </form>
+      ) : null}
 
       <form
         className="danger-row"
@@ -292,15 +300,4 @@ export function EventManagement({
       </form>
     </section>
   );
-}
-
-function eventVocabulary(gameSystem: string) {
-  const value = gameSystem.trim().toLowerCase();
-  if (value === "d&d" || value === "dnd" || value.includes("dungeons")) {
-    return { usesDndCategories: true, hostSingular: "DM" };
-  }
-  if (value === "daggerheart") {
-    return { usesDndCategories: false, hostSingular: "GM" };
-  }
-  return { usesDndCategories: false, hostSingular: "Ambassador" };
 }

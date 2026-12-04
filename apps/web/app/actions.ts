@@ -8,6 +8,7 @@ import {
   parseEventDateTimeParts,
   parseNaturalEventTime,
 } from "@artemis/domain";
+import type { EventKind } from "@artemis/domain/event-kinds";
 import { artemisApi } from "../src/lib/artemis-api";
 import { requireSession } from "../src/lib/auth";
 
@@ -133,7 +134,8 @@ export async function createEventAction(
         title: valueOf(formData, "title"),
         description: optionalValueOf(formData, "description"),
         imageUrl: optionalValueOf(formData, "imageUrl"),
-        gameSystem: valueOf(formData, "gameSystem") || "D&D",
+        gameSystem: optionalValueOf(formData, "gameSystem"),
+        capacity: capacityOf(formData, "capacity") ?? undefined,
         startAt: startAt.toISOString(),
         endAt: endAt.toISOString(),
         createdByDiscordId: session.discordUserId,
@@ -190,7 +192,8 @@ export async function createRecurringEventAction(
         name: valueOf(formData, "title"),
         defaultChannelId: channelId,
         recurrenceRule,
-        defaultGameSystem: valueOf(formData, "gameSystem") || "D&D",
+        defaultGameSystem: optionalValueOf(formData, "gameSystem"),
+        defaultCapacity: capacityOf(formData, "capacity") ?? undefined,
         defaultStartHour: parseInt(valueOf(formData, "startTime").split(":")[0] ?? "18", 10),
         defaultStartMinute: parseInt(valueOf(formData, "startTime").split(":")[1] ?? "0", 10),
         defaultDurationMinutes: parseInt(valueOf(formData, "durationMinutes") || "240", 10),
@@ -255,6 +258,7 @@ export async function updateEventAction(
         description: valueOf(formData, "description") || null,
         imageUrl: valueOf(formData, "imageUrl") || null,
         gameSystem: optionalValueOf(formData, "gameSystem"),
+        capacity: formData.has("capacity") ? capacityOf(formData, "capacity") : undefined,
         startAt: startAt?.toISOString(),
         endAt: endAt?.toISOString(),
         shortageAlertHoursBefore: shortageAlertRaw ? parseInt(shortageAlertRaw, 10) : null,
@@ -294,7 +298,7 @@ export async function createSeriesAction(
         name: valueOf(formData, "name"),
         defaultChannelId,
         recurrenceRule: `WEEKLY:${valueOf(formData, "weekday")}`,
-        defaultGameSystem: valueOf(formData, "gameSystem") || "D&D",
+        defaultGameSystem: optionalValueOf(formData, "gameSystem"),
         defaultStartHour: parseInt(valueOf(formData, "startHour") || "18", 10),
         defaultStartMinute: parseInt(valueOf(formData, "startMinute") || "0", 10),
         defaultDurationMinutes: parseInt(valueOf(formData, "durationMinutes") || "240", 10),
@@ -721,8 +725,6 @@ export async function createTableAction(
   const eventId = valueOf(formData, "eventId");
 
   try {
-    const gameSystem = valueOf(formData, "gameSystem");
-    const vocabulary = eventVocabulary(gameSystem);
     const table = await artemisApi<{
       title: string;
       tableType: string;
@@ -735,9 +737,8 @@ export async function createTableAction(
         ambassadorDiscordId: session.discordUserId,
         ambassadorDisplayName: session.username,
         title: optionalValueOf(formData, "title"),
-        tableType: vocabulary.usesDndCategories
-          ? valueOf(formData, "tableType") || "MIXED"
-          : "MIXED",
+        // The form only shows a type for D&D events with Normal/Heroic signups.
+        tableType: valueOf(formData, "tableType") || "MIXED",
         softCap: valueOf(formData, "softCap") || "6",
         hardCap: valueOf(formData, "hardCap") || "7",
       },
@@ -745,7 +746,7 @@ export async function createTableAction(
     revalidatePath(`/events/${eventId}`);
     return {
       ok: true,
-      message: `${vocabulary.hostSingular} table registered: ${table.title} (${vocabulary.usesDndCategories ? table.tableType : "Open"}, ${table.softCap}/${table.hardCap}).`,
+      message: `Added ${table.title} (${table.softCap} to ${table.hardCap} seats).`,
     };
   } catch (error) {
     return { ok: false, message: actionErrorMessage(error) };
@@ -808,11 +809,19 @@ function buildEventTypeOverrides(formData: FormData) {
   // A sentinel field marks that the signup-options section was submitted.
   // Unchecked checkboxes don't appear in FormData, so without the sentinel
   // we can't distinguish "user left it unchecked" from "section not shown".
-  if (!formData.has("_signupOptionsSubmitted")) return undefined;
+  // K01: the kind is always sent; switches left out take the kind's preset.
+  const kind = optionalValueOf(formData, "kind") as EventKind | undefined;
+  if (!formData.has("_signupOptionsSubmitted")) return kind ? { kind } : undefined;
 
   const checked = (key: string) => formData.get(key) !== null;
+  // Blank label fields go back to the kind's default words.
+  const label = (key: string) => valueOf(formData, key) || null;
   return {
     name: optionalValueOf(formData, "eventTypeName"),
+    kind,
+    attendeeLabel: label("attendeeLabel"),
+    hostLabel: label("hostLabel"),
+    groupLabel: label("groupLabel"),
     requiresRsvp: checked("requiresRsvp"),
     allowsGuests: checked("allowsGuests"),
     maxGuestsPerRsvp: parseInt(valueOf(formData, "maxGuestsPerRsvp") || "3", 10),
@@ -866,15 +875,10 @@ function parseApiValidationMessage(message: string) {
   }
 }
 
-function eventVocabulary(gameSystem: string) {
-  const value = gameSystem.trim().toLowerCase();
-  if (value === "d&d" || value === "dnd" || value.includes("dungeons")) {
-    return { usesDndCategories: true, hostSingular: "DM" };
-  }
-  if (value === "daggerheart") {
-    return { usesDndCategories: false, hostSingular: "GM" };
-  }
-  return { usesDndCategories: false, hostSingular: "Ambassador" };
+// Blank means no limit (null). Bad numbers are left for the API to reject.
+function capacityOf(formData: FormData, key: string): number | null {
+  const value = valueOf(formData, key);
+  return value ? Number(value) : null;
 }
 
 // "24, 2" -> [1440, 120]. Blank means no reminders for this event. Returns an

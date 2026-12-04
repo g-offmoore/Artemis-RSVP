@@ -9,6 +9,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./event-kinds": {
+      "types": "./dist/event-kinds.d.ts",
+      "default": "./dist/event-kinds.js"
     }
   },
   "scripts": {
