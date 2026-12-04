@@ -55,6 +55,10 @@ export type EventSummary = {
   };
 };
 
+// Q07: role picker entry and setup checklist line.
+export type RoleChoice = { id: string; name: string; position: number; managed: boolean; assignable: boolean };
+export type SetupCheck = { id: string; label: string; status: "ok" | "warn" | "fail"; detail?: string };
+
 export type GuildSettings = {
   id: string;
   guildId: string;

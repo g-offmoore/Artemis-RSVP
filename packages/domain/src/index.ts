@@ -1326,3 +1326,4 @@ export * from "./event-kinds.js";
 export * from "./csv.js";
 export * from "./weekly-digest.js";
 export * from "./native-event.js";
+export * from "./discord-permissions.js";
