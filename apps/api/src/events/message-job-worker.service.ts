@@ -105,6 +105,11 @@ export class MessageJobWorkerService implements OnModuleInit {
       this.logger.warn({ err }, "Failed during auto-retry of event roles/threads");
     });
 
+    // P06: failed rows of live events get another round every few hours.
+    await this.discordRole.requeueFailedMemberships().catch((err) => {
+      this.logger.warn({ err }, "Failed to requeue failed memberships");
+    });
+
     // F04: converge role/thread membership to desired state (retries, removals
     // after cancel, and backfill after a late role/thread creation).
     await this.discordRole.reconcilePendingMemberships().then(

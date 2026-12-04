@@ -11,6 +11,22 @@ export type EventRoleResult =
 const MEMBERSHIP_MAX_ATTEMPTS = 5;
 // A claimed membership row is skipped by other reconcilers for this long.
 const MEMBERSHIP_CLAIM_MS = 2 * 60 * 1000;
+// P06: failed rows of events that haven't ended are tried again this often,
+// so fixing a permission in Discord heals access without a manual repair.
+const MEMBERSHIP_RECOVERY_MS = 6 * 60 * 60 * 1000;
+// After the event role vanishes, wait for the role retry before trying again.
+const ROLE_GONE_RETRY_MS = 20 * 60 * 1000;
+
+// Discord JSON error codes this file reacts to.
+const UNKNOWN_CHANNEL = 10003;
+const UNKNOWN_ROLE = 10011;
+const THREAD_ARCHIVED = 50083;
+
+function discordErrorCode(err: unknown): number | null {
+  const raw = err instanceof Error ? err.message : String(err);
+  const code = Number(/"code"\s*:\s*(\d+)/.exec(raw)?.[1] ?? NaN);
+  return Number.isFinite(code) ? code : null;
+}
 
 @Injectable()
 export class DiscordRoleService {
@@ -336,23 +352,45 @@ export class DiscordRoleService {
 
     const row = await this.prisma.client.eventDiscordMembership.findUniqueOrThrow({
       where: { id },
-      include: { event: { select: { guildId: true, discordThreadId: true } } },
+      include: {
+        event: {
+          select: { id: true, guildId: true, channelId: true, title: true, createdByDiscordId: true, discordThreadId: true },
+        },
+      },
     });
     const role = await this.prisma.client.eventRole.findUnique({
       where: { eventId_roleType: { eventId: row.eventId, roleType: "PLAYER" } },
       select: { discordRoleId: true, deletedAt: true },
     });
     const roleId = role?.discordRoleId && !role.deletedAt ? role.discordRoleId : null;
-    const threadId = row.event.discordThreadId;
+    let threadId = row.event.discordThreadId;
     const { guildId } = row.event;
+    let roleGone = false;
 
     try {
       if (row.desired) {
         if (roleId) {
-          await discordApiRequest(token, `/guilds/${guildId}/members/${row.discordUserId}/roles/${roleId}`, "PUT", null);
+          try {
+            await discordApiRequest(token, `/guilds/${guildId}/members/${row.discordUserId}/roles/${roleId}`, "PUT", null);
+          } catch (err) {
+            if (discordErrorCode(err) !== UNKNOWN_ROLE) throw err;
+            // P06: the role was deleted in Discord. Mark it failed so the role
+            // retry makes a new one (which re-queues every member), and try
+            // this person again after that.
+            await this.prisma.client.eventRole.updateMany({
+              where: { eventId: row.eventId, roleType: "PLAYER", discordRoleId: roleId },
+              data: {
+                discordRoleId: null,
+                failedAt: new Date(Date.now() - 15 * 60 * 1000),
+                retryCount: 0,
+                lastError: "The event role was deleted in Discord",
+              },
+            });
+            roleGone = true;
+          }
         }
         if (threadId) {
-          await discordApiRequest(token, `/channels/${threadId}/thread-members/${row.discordUserId}`, "PUT", null);
+          threadId = await this.addThreadMember(token, row.event, threadId, row.discordUserId);
         }
       } else {
         if (roleId) {
@@ -365,6 +403,18 @@ export class DiscordRoleService {
             discordApiRequest(token, `/channels/${threadId}/thread-members/${row.discordUserId}`, "DELETE", null),
           );
         }
+      }
+
+      if (roleGone) {
+        await this.prisma.client.eventDiscordMembership.update({
+          where: { id },
+          data: {
+            threadApplied: threadId != null,
+            lastError: "Waiting for the event role to be recreated",
+            nextAttemptAt: new Date(Date.now() + ROLE_GONE_RETRY_MS),
+          },
+        });
+        return "PENDING";
       }
 
       await this.prisma.client.eventDiscordMembership.update({
@@ -398,6 +448,61 @@ export class DiscordRoleService {
       );
       return outcome.status;
     }
+  }
+
+  /**
+   * P06: add someone to the event thread, recovering the two ways a thread
+   * goes stale. An archived thread is reopened. A deleted thread is replaced
+   * (ensureEventThread re-queues every member for the new one). Returns the
+   * thread id that was used.
+   */
+  private async addThreadMember(
+    token: string,
+    event: { id: string; guildId: string; channelId: string; title: string; createdByDiscordId: string },
+    threadId: string,
+    discordUserId: string,
+  ): Promise<string> {
+    const put = (id: string) => discordApiRequest(token, `/channels/${id}/thread-members/${discordUserId}`, "PUT", null);
+    try {
+      await put(threadId);
+      return threadId;
+    } catch (err) {
+      const code = discordErrorCode(err);
+      if (code === THREAD_ARCHIVED) {
+        await discordApiRequest(token, `/channels/${threadId}`, "PATCH", { archived: false });
+        await put(threadId);
+        return threadId;
+      }
+      if (code !== UNKNOWN_CHANNEL) throw err;
+    }
+
+    // Deleted: forget it only if nobody replaced it meanwhile, then make a new one.
+    await this.prisma.client.event.updateMany({
+      where: { id: event.id, discordThreadId: threadId },
+      data: { discordThreadId: null, threadRetryCount: 0 },
+    });
+    this.logger.warn({ eventId: event.id, threadId }, "Event thread was deleted in Discord; creating a new one");
+    const created = await this.ensureEventThread(event);
+    if (!created.ok) throw new Error(`Event thread was deleted and could not be recreated: ${created.error}`);
+    await put(created.discordThreadId);
+    return created.discordThreadId;
+  }
+
+  /**
+   * P06 cron: give failed rows of events that haven't ended another round
+   * every few hours. Permission problems fixed in Discord then heal on their
+   * own. Returns how many rows were queued.
+   */
+  async requeueFailedMemberships(now = new Date()): Promise<number> {
+    const { count } = await this.prisma.client.eventDiscordMembership.updateMany({
+      where: {
+        status: "FAILED",
+        lastAttemptAt: { lte: new Date(now.getTime() - MEMBERSHIP_RECOVERY_MS) },
+        event: { endAt: { gt: now }, status: { notIn: ["CANCELLED", "ARCHIVED", "COMPLETED"] } },
+      },
+      data: { status: "PENDING", attempts: 0, nextAttemptAt: null },
+    });
+    return count;
   }
 
   /** Staff view of one event's Discord state. */
