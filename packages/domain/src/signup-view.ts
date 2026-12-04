@@ -3,6 +3,7 @@
 // descriptors to Discord; nothing here talks to Discord or the database.
 
 import { computeAssignmentLockScheduledFor } from "./index.js";
+import { capitalize, eventWording, isDnd, type EventTypeSettings, type EventWording } from "./event-kinds.js";
 
 // ─── Vocabulary ─────────────────────────────────────────────────────────────
 
@@ -13,6 +14,17 @@ export type EventVocabulary = {
   hostPlural: string;
 };
 
+// K01: wording for an event. With its event type, the type decides. Without
+// one (old callers), the words match what the game name gave before K01.
+export function wordingFor(eventType: EventTypeSettings | null | undefined, gameSystem?: string | null): EventWording {
+  if (eventType) return eventWording(eventType, gameSystem);
+  const game = gameSystem?.trim().toLowerCase() ?? "";
+  if (isDnd(gameSystem)) return eventWording({ kind: "TTRPG" }, gameSystem);
+  if (game === "daggerheart") return eventWording({ kind: "TTRPG", attendeeLabel: "Attendee" }, gameSystem);
+  return eventWording({ kind: "TTRPG", attendeeLabel: "Attendee", hostLabel: "Ambassador" }, gameSystem);
+}
+
+/** @deprecated K01: use wordingFor(eventType, gameSystem). */
 export function eventVocabulary(gameSystem?: string | null): EventVocabulary {
   const value = gameSystem?.trim().toLowerCase() ?? "";
   if (value === "d&d" || value === "dnd" || value.includes("dungeons")) {
@@ -79,7 +91,15 @@ export type EventPostInput = {
   startAt: Date | string;
   endAt: Date | string;
   tables?: Array<{ status: string; softCap?: number | null; hardCap?: number | null }> | null;
-  participants?: Array<{ participantType: string; assignmentEligible?: boolean | null }> | null;
+  participants?: Array<{
+    participantType: string;
+    assignmentEligible?: boolean | null;
+    rsvpId?: string | null;
+  }> | null;
+  // Used to leave people on the RSVP waitlist out of the counts.
+  rsvps?: Array<{ id: string; status: string }> | null;
+  eventType?: EventTypeSettings | null;
+  capacity?: number | null;
 };
 
 export type EventPostView = {
@@ -96,55 +116,64 @@ export type EventPostView = {
 const CLOSED_POST_STATUSES = new Set(["CANCELLED", "COMPLETED", "ARCHIVED"]);
 
 export function eventPostView(event: EventPostInput): EventPostView {
-  const vocabulary = eventVocabulary(event.gameSystem);
+  const w = wordingFor(event.eventType, event.gameSystem);
   const tables = (event.tables ?? []).filter((t) => !["CANCELLED", "COMPLETED"].includes(t.status));
-  const participants = (event.participants ?? []).filter((p) => p.assignmentEligible !== false);
-  const players = participants.filter((p) => p.participantType === "PRIMARY").length;
+  const waiting = new Set((event.rsvps ?? []).filter((r) => r.status === "WAITLISTED").map((r) => r.id));
+  const participants = (event.participants ?? []).filter(
+    (p) => p.assignmentEligible !== false && !(p.rsvpId && waiting.has(p.rsvpId)),
+  );
+  const people = participants.filter((p) => p.participantType === "PRIMARY").length;
   const guests = participants.filter((p) => p.participantType === "GUEST").length;
-  const hardCap = tables.reduce((sum, t) => sum + (t.hardCap ?? 0), 0);
 
   const fields: EventPostView["embed"]["fields"] = [
     { name: "When", value: discordTimeRange(event.startAt, event.endAt) },
-    {
-      name: "Signed up",
-      value: `${vocabulary.attendeePlural}: ${players}${guests ? `\nGuests: ${guests}` : ""}\n${vocabulary.hostPlural}: ${tables.length}`,
-      inline: true,
-    },
-    {
-      name: "Seats",
-      value: hardCap
-        ? `${players + guests}/${hardCap} across ${tables.length} table${tables.length === 1 ? "" : "s"}`
-        : `Waiting for ${vocabulary.hostPlural}`,
-      inline: true,
-    },
   ];
-  const statusLabel = publicStatusLabel(event.status);
+  if (w.takesSignups) {
+    const going = [`${w.attendees}: ${people}`];
+    if (guests) going.push(`Guests: ${guests}`);
+    if (w.hostsEnabled) going.push(`${w.hosts}: ${tables.length}`);
+    if (waiting.size) going.push(`Waitlist: ${waiting.size}`);
+    fields.push({ name: "Signed up", value: going.join("\n"), inline: true });
+
+    const spots = spotsLine(w, people + guests, tables, event.capacity);
+    if (spots) fields.push({ name: w.seated ? "Seats" : "Spots", value: spots, inline: true });
+  }
+  const statusLabel = publicStatusLabel(event.status, w);
   if (statusLabel) fields.push({ name: "Status", value: statusLabel, inline: true });
 
   const embed: EventPostView["embed"] = {
     title: event.title,
-    description: event.description || "Store event",
+    description: event.description || " ",
     fields,
     footer: `Event ID: ${event.id}`,
   };
   if (event.imageUrl) embed.imageUrl = event.imageUrl;
 
   // Cancelled and finished events keep their post but lose every control so
-  // stale buttons cannot be pressed.
-  const rows = CLOSED_POST_STATUSES.has(event.status ?? "")
-    ? []
-    : [
-        [
-          { customId: SIGNUP_IDS.join(event.id), label: "Join", style: "success" as const },
-          { customId: SIGNUP_IDS.runTable(event.id), label: "Run a table", style: "secondary" as const },
-          { customId: SIGNUP_IDS.mySignup(event.id), label: "My signup", style: "primary" as const },
-        ],
-      ];
+  // stale buttons cannot be pressed. Events without signups have none.
+  const controls: ButtonDescriptor[] = [{ customId: SIGNUP_IDS.join(event.id), label: "Join", style: "success" }];
+  if (w.hostsEnabled) {
+    controls.push({ customId: SIGNUP_IDS.runTable(event.id), label: `Run a ${w.group}`, style: "secondary" });
+  }
+  controls.push({ customId: SIGNUP_IDS.mySignup(event.id), label: "My signup", style: "primary" });
+  const rows = CLOSED_POST_STATUSES.has(event.status ?? "") || !w.takesSignups ? [] : [controls];
 
   return { embed, rows };
 }
 
-function publicStatusLabel(status?: string | null): string | null {
+function spotsLine(
+  w: EventWording,
+  taken: number,
+  tables: Array<{ hardCap?: number | null }>,
+  capacity?: number | null,
+): string | null {
+  if (!w.seated) return capacity ? `${Math.min(taken, capacity)}/${capacity}` : null;
+  const hardCap = tables.reduce((sum, t) => sum + (t.hardCap ?? 0), 0);
+  if (hardCap) return `${taken}/${hardCap} across ${tables.length} ${tables.length === 1 ? w.group : w.groups}`;
+  return w.hostsEnabled ? `Waiting for ${w.hosts}` : null;
+}
+
+function publicStatusLabel(status: string | null | undefined, w: EventWording): string | null {
   switch (status) {
     case "CANCELLED":
       return "Cancelled";
@@ -154,7 +183,7 @@ function publicStatusLabel(status?: string | null): string | null {
     case "SIGNUP_CLOSED":
       return "Signups closed";
     case "LOCKED":
-      return "Tables assigned";
+      return w.seated ? `${capitalize(w.groups)} assigned` : null;
     case "IN_PROGRESS":
       return "In progress";
     default:
@@ -219,6 +248,7 @@ export type SignupViewInput = {
     assignmentLockedAt?: Date | string | null;
     assignmentLockOffsetMinutes?: number | null;
     allowsGuests: boolean;
+    eventType?: EventTypeSettings | null;
   };
   rsvp: { status: string; signupRole: string; selectedCategory: string } | null;
   primary: { backupDmStatus: string | null } | null;
@@ -236,6 +266,8 @@ export type SignupView = {
   phase: SignupPhase;
   usesCategories: boolean;
   hostSingular: string;
+  // K01: the event's words and which parts of signup it uses.
+  wording: EventWording;
   category: SignupCategory | null;
   backupAvailable: boolean;
   previousSignup: "CANCELLED" | "REMOVED" | null;
@@ -251,7 +283,7 @@ export type SignupView = {
 
 export function buildSignupView(input: SignupViewInput): SignupView {
   const { event, rsvp, now } = input;
-  const vocabulary = eventVocabulary(event.gameSystem);
+  const w = wordingFor(event.eventType, event.gameSystem);
   const phase = signupPhase(input);
   const released = Boolean(event.assignmentLockedAt);
   const activeRsvp = rsvp && (rsvp.status === "GOING" || rsvp.status === "WAITLISTED") ? rsvp : null;
@@ -273,8 +305,7 @@ export function buildSignupView(input: SignupViewInput): SignupView {
     state = waitlisted ? "WAITLISTED" : backupAvailable ? "PLAYER_BACKUP" : "PLAYER";
   }
 
-  const category =
-    activeRsvp && vocabulary.usesDndCategories ? (activeRsvp.selectedCategory as SignupCategory) : null;
+  const category = activeRsvp && w.usesCategories ? (activeRsvp.selectedCategory as SignupCategory) : null;
 
   const previousSignup =
     !activeRsvp && (rsvp?.status === "CANCELLED" || rsvp?.status === "REMOVED")
@@ -286,20 +317,24 @@ export function buildSignupView(input: SignupViewInput): SignupView {
   if (phase === "OPEN") {
     if (state === "NONE") {
       // Staff removal is not undone by the player re-joining.
-      if (previousSignup !== "REMOVED") actions.push("JOIN");
-      actions.push("RUN_TABLE");
+      if (previousSignup !== "REMOVED" && w.takesSignups) actions.push("JOIN");
+      if (w.hostsEnabled) actions.push("RUN_TABLE");
     } else if (state === "HOST") {
       actions.push("EDIT_TABLE");
     } else if (isPlayer) {
       if (event.allowsGuests) actions.push("EDIT_GUESTS");
-      // Preference changes after assignment lock need an explicit policy.
-      if (!released) actions.push("PREFERENCES");
-      if (backupAvailable) {
-        if (input.primary?.backupDmStatus && REMOVABLE_BACKUP_STATUSES.has(input.primary.backupDmStatus)) {
-          actions.push("REMOVE_BACKUP");
+      // Seating preferences only matter where people are seated, and changes
+      // after assignment lock need an explicit policy.
+      if (w.seated && !released) actions.push("PREFERENCES");
+      // Backup hosts step in at seated events that have hosts.
+      if (w.hostsEnabled && w.seated) {
+        if (backupAvailable) {
+          if (input.primary?.backupDmStatus && REMOVABLE_BACKUP_STATUSES.has(input.primary.backupDmStatus)) {
+            actions.push("REMOVE_BACKUP");
+          }
+        } else {
+          actions.push("ADD_BACKUP");
         }
-      } else {
-        actions.push("ADD_BACKUP");
       }
       actions.push("CANCEL_SIGNUP");
     }
@@ -318,8 +353,9 @@ export function buildSignupView(input: SignupViewInput): SignupView {
     eventId: event.id,
     state,
     phase,
-    usesCategories: vocabulary.usesDndCategories,
-    hostSingular: vocabulary.hostSingular,
+    usesCategories: w.usesCategories,
+    hostSingular: w.host,
+    wording: w,
     category,
     backupAvailable,
     previousSignup,
@@ -331,7 +367,7 @@ export function buildSignupView(input: SignupViewInput): SignupView {
         ? releasedAssignment.tableTitle
         : null,
     assignmentsAt:
-      released || phase === "CANCELLED" || phase === "COMPLETED"
+      !w.seated || released || phase === "CANCELLED" || phase === "COMPLETED"
         ? null
         : computeAssignmentLockScheduledFor(new Date(event.startAt), event.assignmentLockOffsetMinutes).toISOString(),
     signupOpensAt: phase === "NOT_OPEN" && event.signupOpensAt ? new Date(event.signupOpensAt).toISOString() : null,
@@ -358,12 +394,13 @@ const CATEGORY_LABEL: Record<SignupCategory, string> = { NORMAL: "Normal", HEROI
 // surface (Discord timestamp markup in the bot, a local string on the web).
 export function signupPanelText(view: SignupView, time: (iso: string) => string): string {
   const lines: string[] = [];
+  const w = view.wording;
 
   switch (view.state) {
     case "HOST": {
       const t = view.hostedTable!;
       const type = view.usesCategories ? `${CATEGORY_LABEL[t.tableType as SignupCategory] ?? t.tableType}, ` : "";
-      lines.push(`You're running a table: **${t.title}** (${type}${t.softCap}–${t.hardCap} seats).`);
+      lines.push(`You're running a ${w.group}: **${t.title}** (${type}${t.softCap} to ${t.hardCap} seats).`);
       break;
     }
     case "PLAYER":
@@ -371,21 +408,23 @@ export function signupPanelText(view: SignupView, time: (iso: string) => string)
       const as = view.category ? ` as **${CATEGORY_LABEL[view.category]}**` : "";
       lines.push(`You're signed up${as}.`);
       if (view.backupAvailable) {
-        lines.push(
-          `You're also available as a backup ${view.hostSingular}. If one is needed, Artemis will ask you first.`,
-        );
+        lines.push(`You're also a backup ${w.host}. Artemis will ask you first if one is needed.`);
       }
       break;
     }
     case "WAITLISTED": {
       lines.push("You're on the waitlist.");
-      const seat = view.category && view.category !== "MIXED" ? `compatible ${CATEGORY_LABEL[view.category]} ` : "open ";
-      lines.push(`There isn't a ${seat}seat right now. If one opens, Artemis will update your status. You can stay on the waitlist or cancel.`);
+      if (w.seated) {
+        const seat = view.category && view.category !== "MIXED" ? `${CATEGORY_LABEL[view.category]} seat` : "seat";
+        lines.push(`No ${seat} is free right now. If one opens, you'll get it.`);
+      } else {
+        lines.push("The event is full. If a spot opens, you'll move up automatically.");
+      }
       break;
     }
     case "NONE":
       if (view.previousSignup === "REMOVED") {
-        lines.push("Staff removed your signup for this event. Contact staff if you think this is a mistake.");
+        lines.push("Staff removed your signup. Ask staff if you think that's a mistake.");
       } else if (view.previousSignup === "CANCELLED") {
         lines.push("You cancelled your signup for this event.");
       } else {
@@ -397,8 +436,8 @@ export function signupPanelText(view: SignupView, time: (iso: string) => string)
   if (view.guests.length) lines.push(`Guests: ${view.guests.join(", ")}`);
 
   if (view.state !== "NONE" && view.state !== "HOST") {
-    if (view.tableTitle) lines.push(`Your table: **${view.tableTitle}**`);
-    else if (view.assignmentsAt) lines.push(`Tables are assigned ${time(view.assignmentsAt)}.`);
+    if (view.tableTitle) lines.push(`Your ${w.group}: **${view.tableTitle}**`);
+    else if (view.assignmentsAt) lines.push(`${capitalize(w.groups)} are assigned ${time(view.assignmentsAt)}.`);
   }
 
   switch (view.phase) {
@@ -408,23 +447,23 @@ export function signupPanelText(view: SignupView, time: (iso: string) => string)
     case "CLOSED":
       lines.push(
         view.actions.includes("CANCEL_SIGNUP")
-          ? "Signups have closed. You can still cancel if you can't make it."
-          : "Signups have closed.",
+          ? "Signups are closed. You can still cancel."
+          : "Signups are closed.",
       );
       break;
     case "STARTED":
-      lines.push("This event has started, so signups can't be changed here. Ask staff for help.");
+      lines.push("This event has started. Ask staff if you need to change anything.");
       break;
     case "CANCELLED":
-      lines.push("This event has been cancelled.");
+      lines.push("This event is cancelled.");
       break;
     case "COMPLETED":
       lines.push("This event is over.");
       break;
     case "OPEN":
-      if (view.state === "HOST") lines.push("To remove your table, ask staff.");
+      if (view.state === "HOST") lines.push(`Ask staff to remove your ${w.group}.`);
       if (view.state === "NONE" && view.actions.includes("JOIN") && view.usesCategories) {
-        lines.push("Pick how you want to play:");
+        lines.push("Pick how you want to play.");
       }
       break;
   }
@@ -432,9 +471,13 @@ export function signupPanelText(view: SignupView, time: (iso: string) => string)
   if (view.notifications) {
     const n = view.notifications;
     if (!n.optionalDms) {
-      lines.push("Artemis reminder DMs are off for you in this server. You'll still get table assignment messages.");
+      lines.push(
+        w.seated
+          ? `Reminder DMs are off for you in this server. You'll still hear about your ${w.group}.`
+          : "Reminder DMs are off for you in this server.",
+      );
     } else if (view.state !== "HOST") {
-      lines.push(n.eventMuted ? "Reminders for this event: off." : "Reminders for this event: on.");
+      lines.push(n.eventMuted ? "Reminders for this event are off." : "Reminders for this event are on.");
     }
   }
 
@@ -443,6 +486,7 @@ export function signupPanelText(view: SignupView, time: (iso: string) => string)
 
 export function signupPanelButtons(view: SignupView): ButtonDescriptor[][] {
   const id = view.eventId;
+  const w = view.wording;
   const buttons: ButtonDescriptor[] = [];
   for (const action of view.actions) {
     switch (action) {
@@ -457,10 +501,10 @@ export function signupPanelButtons(view: SignupView): ButtonDescriptor[][] {
         }
         break;
       case "RUN_TABLE":
-        buttons.push({ customId: SIGNUP_IDS.runTable(id), label: "Run a table", style: "secondary" });
+        buttons.push({ customId: SIGNUP_IDS.runTable(id), label: `Run a ${w.group}`, style: "secondary" });
         break;
       case "EDIT_TABLE":
-        buttons.push({ customId: SIGNUP_IDS.runTable(id), label: "Edit my table", style: "secondary" });
+        buttons.push({ customId: SIGNUP_IDS.runTable(id), label: `Edit my ${w.group}`, style: "secondary" });
         break;
       case "EDIT_GUESTS":
         buttons.push({ customId: SIGNUP_IDS.guests(id), label: "Guests", style: "secondary" });
@@ -471,14 +515,14 @@ export function signupPanelButtons(view: SignupView): ButtonDescriptor[][] {
       case "ADD_BACKUP":
         buttons.push({
           customId: SIGNUP_IDS.backup(id, "add"),
-          label: `Also backup ${view.hostSingular}`,
+          label: `Also backup ${w.host}`,
           style: "secondary",
         });
         break;
       case "REMOVE_BACKUP":
         buttons.push({
           customId: SIGNUP_IDS.backup(id, "remove"),
-          label: `Stop being backup ${view.hostSingular}`,
+          label: `Stop being backup ${w.host}`,
           style: "secondary",
         });
         break;
@@ -492,7 +536,7 @@ export function signupPanelButtons(view: SignupView): ButtonDescriptor[][] {
         buttons.push({ customId: SIGNUP_IDS.reminders(id, "on"), label: "Unmute reminders", style: "secondary" });
         break;
       case "OPTIONAL_DMS_OFF":
-        buttons.push({ customId: SIGNUP_IDS.optionalDms(id, "off"), label: "Stop all reminder DMs", style: "secondary" });
+        buttons.push({ customId: SIGNUP_IDS.optionalDms(id, "off"), label: "Stop reminder DMs", style: "secondary" });
         break;
       case "OPTIONAL_DMS_ON":
         buttons.push({ customId: SIGNUP_IDS.optionalDms(id, "on"), label: "Allow reminder DMs", style: "secondary" });

@@ -150,7 +150,7 @@ describe("CalendarFeedsService tokens (P04)", () => {
     expect(query.select.rsvps.where).toEqual({ primaryDiscordUserId: "222222" });
     expect(prisma.client.assignment.findMany.mock.calls[0][0].where.eventParticipantId).toEqual({ in: ["p1"] });
     expect(ics).toContain("UID:event-e1-me@artemis");
-    expect(ics).toContain("Your table: Table A");
+    expect(ics).toContain("Your seat: Table A");
   });
 
   it("making a new personal link turns off the old one", async () => {
@@ -195,7 +195,7 @@ describe("calendar entries (P04)", () => {
       releasedSeat: { status: "CONFIRMED_SEATED", tableTitle: "Secret Table", updatedAt: new Date() },
     });
     expect(entry.description).not.toContain("Secret Table");
-    expect(entry.description).toContain("Tables are posted closer to the start.");
+    expect(entry.description).toContain("You're signed up.");
   });
 
   it("shows the person's own released seat and nothing about anyone else", () => {
@@ -204,7 +204,7 @@ describe("calendar entries (P04)", () => {
       event: { ...baseEvent, assignmentLockedAt: new Date("2026-12-12T22:00:00Z") },
       releasedSeat: { status: "CONFIRMED_SEATED", tableTitle: "Table A", updatedAt: new Date() },
     });
-    expect(entry.description).toContain("Your table: Table A");
+    expect(entry.description).toContain("Your seat: Table A");
     // The entry type has no field that could carry guests or other members.
     expect(Object.keys(entry).sort()).toEqual(
       ["created", "description", "endAt", "lastModified", "sequence", "startAt", "status", "summary", "uid", "url"].sort(),

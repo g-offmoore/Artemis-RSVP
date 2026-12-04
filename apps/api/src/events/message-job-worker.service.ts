@@ -10,6 +10,9 @@ import {
   rsvpConfirmationMessage,
   TerminalDeliveryError,
   type ReminderRecipient,
+  eventWording,
+  type EventTypeSettings,
+  type EventWording,
 } from "@artemis/domain";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { JobsService } from "../jobs/jobs.service.js";
@@ -120,10 +123,15 @@ export class MessageJobWorkerService implements OnModuleInit {
     // cancellation's bulk update ran.
     const current = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
-      select: { status: true },
+      select: { status: true, eventType: { select: { requiresTableAssignment: true } } },
     });
     if (!current) throw new SkipDeliveryError("Event no longer exists");
     if (current.status === "CANCELLED") throw new SkipDeliveryError("Event was cancelled");
+    // K01: seating jobs do nothing for events that don't seat people. Checked
+    // at send time, so turning seating off later also stops them.
+    if (current.eventType?.requiresTableAssignment === false && SEATING_JOB_TYPES.has(job.messageType)) {
+      throw new SkipDeliveryError("Event doesn't use seating");
+    }
     if (!token && job.messageType !== "ASSIGNMENT_LOCK") {
       throw new Error("DISCORD_TOKEN not set; delivery will be retried");
     }
@@ -179,7 +187,14 @@ export class MessageJobWorkerService implements OnModuleInit {
   ) {
     const event = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
-      select: { title: true, startAt: true, endAt: true },
+      select: {
+        title: true,
+        startAt: true,
+        endAt: true,
+        gameSystem: true,
+        assignmentLockedAt: true,
+        eventType: true,
+      },
     });
     if (!event) throw new Error(`Event ${job.eventId} not found for job ${job.id}`);
 
@@ -202,6 +217,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     const event = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
       include: {
+        eventType: true,
         tables: { where: { status: { notIn: ["CANCELLED", "COMPLETED"] } } },
         participants: {
           where: { assignmentEligible: true },
@@ -236,14 +252,8 @@ export class MessageJobWorkerService implements OnModuleInit {
     for (const t of event.tables) {
       tablesByTrack.set(t.tableType, (tablesByTrack.get(t.tableType) ?? 0) + 1);
     }
-    const trackLines = (Object.entries(byTrack) as Array<[string, { seated: number; waitlisted: number }]>)
-      .filter(([, v]) => v.seated + v.waitlisted > 0)
-      .map(([track, v]) => {
-        const tables = tablesByTrack.get(track) ?? 0;
-        const dmWarn = tables === 0 ? " ⚠️ NO DM" : "";
-        return `${track}: ${v.seated} seated, ${v.waitlisted} waitlisted — ${tables} table(s)${dmWarn}`;
-      })
-      .join("\n");
+    const w = eventWording(event.eventType, event.gameSystem);
+    const trackLines = seatingLines(byTrack, tablesByTrack, w);
 
     // DM coverage: any table with no ambassador attached yet.
     const tablesMissingDm = event.tables.filter((t) => !t.ambassadorProfileId).length;
@@ -259,17 +269,16 @@ export class MessageJobWorkerService implements OnModuleInit {
     const lockTs = discordTs(lockAt, "R");
 
     const content =
-      `🔎 **${event.title}** — 24-hour preflight\n` +
+      `🔎 **${event.title}**: 24-hour check\n` +
       `Starts ${startTs} (${relTs})\n\n` +
-      (trackLines ? `**Capacity/category status:**\n${trackLines}\n\n` : "") +
-      (tablesMissingDm > 0 ? `⚠️ **${tablesMissingDm} table(s) missing a DM.**\n\n` : "") +
-      `**Backup DMs available:** ${backupCount}\n` +
-      `**Guests:** ${guestParticipants.length} registered` +
-      (guestWaitlisted > 0 ? ` (${guestWaitlisted} currently waitlisted)` : "") +
-      `\n\n**Assignment lock:** ${lockTs}\n\n` +
-      `This is a readiness check — nothing is locked yet. You have time to add tables, ` +
-      `recruit backup DMs, or adjust capacity before the T-1h lock.\n` +
-      `_This message is private to you as the event organizer._`;
+      (trackLines ? `**Seating**\n${trackLines}\n\n` : "") +
+      (tablesMissingDm > 0 ? `⚠️ **${count(tablesMissingDm, w.group, w.groups)} without a ${w.host}.**\n\n` : "") +
+      `**Backup ${w.hosts}:** ${backupCount}\n` +
+      `**Guests:** ${guestParticipants.length}` +
+      (guestWaitlisted > 0 ? ` (${guestWaitlisted} waitlisted)` : "") +
+      `\n**Seating locks** ${lockTs}\n\n` +
+      `Nothing is locked yet. You can still add ${w.groups}, find backup ${w.hosts}, or change sizes.\n` +
+      `_Only you get this message._`;
 
     await discordDmPost(token, job.targetId, { content });
     this.logger.log(`Sent preflight warning DM to ${job.targetId} for event ${job.eventId}`);
@@ -288,6 +297,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     const event = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
       include: {
+        eventType: true,
         tables: { where: { status: { notIn: ["CANCELLED", "COMPLETED"] } } },
         participants: {
           where: { assignmentEligible: true },
@@ -331,22 +341,16 @@ export class MessageJobWorkerService implements OnModuleInit {
     const lockAt = computeAssignmentLockScheduledFor(event.startAt, event.assignmentLockOffsetMinutes);
     const lockTs = discordTs(lockAt, "R");
 
-    const trackLines = (Object.entries(byTrack) as Array<[string, { seated: number; waitlisted: number }]>)
-      .filter(([, v]) => v.seated + v.waitlisted > 0)
-      .map(([track, v]) => {
-        const tables = tablesByTrack.get(track) ?? 0;
-        const dmWarn = tables === 0 ? " ⚠️ NO DM" : "";
-        return `${track}: ${v.seated} seated, ${v.waitlisted} waitlisted — ${tables} table(s)${dmWarn}`;
-      })
-      .join("\n");
+    const w = eventWording(event.eventType, event.gameSystem);
+    const trackLines = seatingLines(byTrack, tablesByTrack, w);
 
     const content =
-      `📋 **${event.title}** — organizer warning (T-4h)\n` +
+      `📋 **${event.title}**: 4-hour check\n` +
       `Starts ${startTs} (${relTs})\n\n` +
-      (trackLines ? `**Seating status:**\n${trackLines}\n\n` : "") +
-      `**Backup DMs available:** ${backupCount}\n` +
-      `**Assignment lock:** ${lockTs}\n\n` +
-      `_This message is private to you as the event organizer._`;
+      (trackLines ? `**Seating**\n${trackLines}\n\n` : "") +
+      `**Backup ${w.hosts}:** ${backupCount}\n` +
+      `**Seating locks** ${lockTs}\n\n` +
+      `_Only you get this message._`;
 
     // Send as DM to the event creator (job.targetId is the creator's Discord user ID).
     await discordDmPost(token, job.targetId, { content });
@@ -389,6 +393,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     const event = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
       include: {
+        eventType: true,
         tables: { include: { ambassadorProfile: { select: { displayName: true } } } },
         participants: {
           where: { discordUserId: job.targetId, participantType: "PRIMARY" },
@@ -422,23 +427,24 @@ export class MessageJobWorkerService implements OnModuleInit {
     const startTs = discordTs(event.startAt, "F");
     const relTs = discordTs(event.startAt, "R");
 
+    const w = eventWording(event.eventType, event.gameSystem);
     let content: string;
     if (participant.assignments[0]?.eventTableId) {
       const table = tableById.get(participant.assignments[0].eventTableId);
       const dmLine = table?.ambassadorProfile?.displayName
-        ? ` (DM: **${table.ambassadorProfile.displayName}**)`
+        ? ` with ${w.host} **${table.ambassadorProfile.displayName}**`
         : "";
       content =
-        `✅ **Your table assignment — ${event.title}**\n\n` +
-        `You are confirmed for **${table?.title ?? "your table"}**${dmLine}.\n` +
-        `Event starts ${startTs} (${relTs})\n\n` +
-        `_Check the event thread for the full seating roster._`;
+        `✅ **${event.title}**\n\n` +
+        `You're at **${table?.title ?? `your ${w.group}`}**${dmLine}.\n` +
+        `Starts ${startTs} (${relTs})\n\n` +
+        `_The event thread has the full list._`;
     } else {
       content =
-        `📋 **Waitlist notice — ${event.title}**\n\n` +
-        `Assignments have been finalized and you are currently on the waitlist.\n` +
-        `Event starts ${startTs} (${relTs})\n\n` +
-        `You may still be seated if another player cancels before the event starts.`;
+        `📋 **${event.title}**\n\n` +
+        `Seating is done and you're on the waitlist.\n` +
+        `Starts ${startTs} (${relTs})\n\n` +
+        `If someone cancels before the start, you may still get a seat.`;
     }
 
     const remoteMessageId = await discordDmPost(token, job.targetId, { content, allowed_mentions: { parse: [] } });
@@ -661,6 +667,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     const event = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
       include: {
+        eventType: true,
         tables: { where: { status: { notIn: ["CANCELLED", "COMPLETED"] } } },
         participants: {
           where: { assignmentEligible: true },
@@ -720,17 +727,19 @@ export class MessageJobWorkerService implements OnModuleInit {
     }
 
     const startTs = discordTs(event.startAt, "F");
-    const shortageDesc = shortages.map(([track, count]) => `${track} (${count} waitlisted)`).join(", ");
+    const w = eventWording(event.eventType, event.gameSystem);
+    const shortageDesc = shortages
+      .map(([track, waiting]) => `${w.usesCategories ? `${trackName(track)}: ` : ""}${waiting} waiting`)
+      .join(", ");
 
     // Ask all available candidates simultaneously so no candidate is skipped due to ranking.
     await Promise.all(
       candidateUserIds.map(async (candidate) => {
         const content =
-          `📋 **Backup DM request — ${(event as any).title}**\n\n` +
-          `Your help is needed to cover a DM shortage for **${shortageDesc}**.\n` +
-          `Event time: ${startTs}\n\n` +
-          `**If you accept, you will be moved from player to DM and your player seat will be released.**\n` +
-          `Use the buttons below to respond.`;
+          `📋 **${event.title}** needs another ${w.host}\n\n` +
+          `People are waiting for a seat (${shortageDesc}). You said you could be a backup ${w.host}.\n` +
+          `Starts ${startTs}\n\n` +
+          `**If you say yes, you'll run a ${w.group} and give up your own seat.**`;
 
         const components = [
           {
@@ -739,13 +748,13 @@ export class MessageJobWorkerService implements OnModuleInit {
               {
                 type: 2,
                 style: 3,
-                label: "Accept DM Assignment",
+                label: `Yes, I'll run one`,
                 custom_id: backupDmCustomId("accept", job.eventId, candidate.participantId),
               },
               {
                 type: 2,
                 style: 4,
-                label: "Decline, Keep Player RSVP",
+                label: "No, keep my seat",
                 custom_id: backupDmCustomId("decline", job.eventId, candidate.participantId),
               },
             ],
@@ -777,6 +786,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     const event = await this.prisma.client.event.findUnique({
       where: { id: job.eventId },
       include: {
+        eventType: true,
         participants: {
           where: { signupRole: "BACKUP_DM", backupDmStatus: "BACKUP_PULLED_TO_DM" },
         },
@@ -806,21 +816,47 @@ export class MessageJobWorkerService implements OnModuleInit {
       (r) => r.participants.length === 0,
     );
 
+    const w = eventWording(event.eventType, event.gameSystem);
     const content = allDeclined
-      ? `⚠️ **No backup DMs available — ${event.title}**\n\n` +
-        `All backup DM candidates declined the promotion request.\n` +
-        `Event time: ${startTs}\n\n` +
-        `No additional DM capacity will be available unless you manually assign a DM or add a new table.\n` +
-        `_This message is private to you as the event organizer._`
-      : `⏰ **Backup DM follow-up — ${event.title}**\n\n` +
-        `No backup DM has accepted the promotion request yet.\n` +
-        `Event time: ${startTs}\n\n` +
-        `Candidates have not yet responded. You may want to follow up or assign a DM manually.\n` +
-        `_This message is private to you as the event organizer._`;
+      ? `⚠️ **${event.title}**: no backup ${w.host}\n\n` +
+        `Every backup ${w.host} said no.\n` +
+        `Starts ${startTs}\n\n` +
+        `To seat the people waiting, add a ${w.group} or pick a ${w.host} yourself.\n` +
+        `_Only you get this message._`
+      : `⏰ **${event.title}**: no backup ${w.host} yet\n\n` +
+        `Nobody has said yes yet.\n` +
+        `Starts ${startTs}\n\n` +
+        `You may want to follow up, or pick a ${w.host} yourself.\n` +
+        `_Only you get this message._`;
 
     await discordDmPost(token, job.targetId, { content });
     this.logger.log(`Sent backup DM follow-up to ${job.targetId} for event ${job.eventId}`);
   }
+}
+
+// ─── Seating summary helpers ──────────────────────────────────────────────
+
+type TrackCounts = Record<string, { seated: number; waitlisted: number }>;
+
+function trackName(track: string) {
+  return track === "NORMAL" ? "Normal" : track === "HEROIC" ? "Heroic" : "Mixed";
+}
+
+function count(n: number, singular: string, plural: string) {
+  return `${n} ${n === 1 ? singular : plural}`;
+}
+
+// One line per signup track. Events without Normal/Heroic signups show one line.
+function seatingLines(byTrack: TrackCounts, groupsByTrack: Map<string, number>, w: EventWording) {
+  return Object.entries(byTrack)
+    .filter(([, v]) => v.seated + v.waitlisted > 0)
+    .map(([track, v]) => {
+      const groups = groupsByTrack.get(track) ?? 0;
+      const warn = groups === 0 ? ` ⚠️ no ${w.host}` : "";
+      const name = w.usesCategories ? `${trackName(track)}: ` : "";
+      return `${name}${v.seated} seated, ${v.waitlisted} waitlisted, ${count(groups, w.group, w.groups)}${warn}`;
+    })
+    .join("\n");
 }
 
 // ─── Discord REST helpers ─────────────────────────────────────────────────
@@ -872,18 +908,29 @@ function discordTs(date: Date, style: "F" | "R" | "t") {
   return `<t:${Math.floor(date.getTime() / 1000)}:${style}>`;
 }
 
+// Seating work: assignment lock, staffing checks and backup host asks.
+const SEATING_JOB_TYPES = new Set(["ASSIGNMENT_LOCK", "PREFLIGHT", "REMINDER", "CUSTOM", "BACKUP_DM_FOLLOW_UP"]);
+
 function buildSimpleContent(
   messageType: string,
-  event: { title: string; startAt: Date; endAt: Date },
+  event: {
+    title: string;
+    startAt: Date;
+    endAt: Date;
+    gameSystem: string;
+    assignmentLockedAt: Date | null;
+    eventType: EventTypeSettings;
+  },
 ): string {
-  const startTs = discordTs(event.startAt, "F");
-  const endTs = discordTs(event.endAt, "t");
+  const wording = eventWording(event.eventType, event.gameSystem);
   switch (messageType) {
     case "PRE_EVENT":
-      return `**${event.title}** starts ${startTs}! Check the event post for your table assignment.`;
+      return wording.seated && event.assignmentLockedAt
+        ? `**${event.title}** starts ${discordTs(event.startAt, "R")}. Use **My signup** on the event post to see your ${wording.group}.`
+        : `**${event.title}** starts ${discordTs(event.startAt, "R")}.`;
     case "POST_EVENT":
-      return `**${event.title}** has ended (${endTs}). Thanks for playing!`;
+      return `**${event.title}** has ended. Thanks for coming.`;
     default:
-      return `Notification for **${event.title}** (${messageType}).`;
+      return `Update for **${event.title}**.`;
   }
 }

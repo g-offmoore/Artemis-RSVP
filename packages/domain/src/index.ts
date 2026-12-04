@@ -1,3 +1,4 @@
+import { EVENT_KIND_PRESETS, type EventKind, type EventSwitches } from "./event-kinds.js";
 import { z } from "zod";
 
 const emptyStringToUndefined = (value: unknown) =>
@@ -93,33 +94,41 @@ export type SignupRole = z.infer<typeof signupRoleSchema>;
 // (see rules.md "profiles store defaults, events store decisions" — applied here to
 // event-type config too, not just ambassador defaults). Every event/series gets its
 // own independent row; editing one never affects another.
+const eventLabelSchema = z.string().trim().min(1).max(40).nullable().optional();
+const eventKindSchema = z.enum(["TTRPG", "GAME_NIGHT", "TOURNAMENT", "CLASS", "RSVP"]);
+
+// K01: switches left out take the chosen kind's preset, so a "Game night"
+// is not created with table seating just because nobody unticked it.
 export const eventTypeOverridesSchema = z
   .object({
     name: z.string().trim().min(1).max(120).optional(),
-    requiresRsvp: z.boolean().default(true),
-    allowsGuests: z.boolean().default(true),
-    maxGuestsPerRsvp: z.number().int().min(0).max(20).default(3),
-    requiresAmbassadors: z.boolean().default(true),
-    requiresTableAssignment: z.boolean().default(true),
-    usesPlayerCategories: z.boolean().default(true),
-    createsTemporaryRoles: z.boolean().default(true),
-    requiresAttendanceConfirmation: z.boolean().default(true),
-    sendsFeedbackPrompts: z.boolean().default(true),
-    usesWaitlist: z.boolean().default(true),
-    allowsNameOnlyWalkIns: z.boolean().default(true),
+    kind: eventKindSchema.default("TTRPG"),
+    attendeeLabel: eventLabelSchema,
+    hostLabel: eventLabelSchema,
+    groupLabel: eventLabelSchema,
+    requiresRsvp: z.boolean().optional(),
+    allowsGuests: z.boolean().optional(),
+    maxGuestsPerRsvp: z.number().int().min(0).max(20).optional(),
+    requiresAmbassadors: z.boolean().optional(),
+    requiresTableAssignment: z.boolean().optional(),
+    usesPlayerCategories: z.boolean().optional(),
+    createsTemporaryRoles: z.boolean().optional(),
+    requiresAttendanceConfirmation: z.boolean().optional(),
+    sendsFeedbackPrompts: z.boolean().optional(),
+    usesWaitlist: z.boolean().optional(),
+    allowsNameOnlyWalkIns: z.boolean().optional(),
   })
-  .default({
-    requiresRsvp: true,
-    allowsGuests: true,
-    maxGuestsPerRsvp: 3,
-    requiresAmbassadors: true,
-    requiresTableAssignment: true,
-    usesPlayerCategories: true,
-    createsTemporaryRoles: true,
-    requiresAttendanceConfirmation: true,
-    sendsFeedbackPrompts: true,
-    usesWaitlist: true,
-    allowsNameOnlyWalkIns: true,
+  .prefault({})
+  .transform((input) => {
+    const preset = EVENT_KIND_PRESETS[input.kind];
+    const defined = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+    return { ...preset.switches, ...defined, kind: input.kind } as EventSwitches & {
+      name?: string;
+      kind: EventKind;
+      attendeeLabel?: string | null;
+      hostLabel?: string | null;
+      groupLabel?: string | null;
+    };
   });
 export type EventTypeOverrides = z.infer<typeof eventTypeOverridesSchema>;
 
@@ -127,6 +136,10 @@ export type EventTypeOverrides = z.infer<typeof eventTypeOverridesSchema>;
 // optional, no defaults forced (omitted fields are left untouched).
 export const eventTypeUpdateSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
+  kind: eventKindSchema.optional(),
+  attendeeLabel: eventLabelSchema,
+  hostLabel: eventLabelSchema,
+  groupLabel: eventLabelSchema,
   requiresRsvp: z.boolean().optional(),
   allowsGuests: z.boolean().optional(),
   maxGuestsPerRsvp: z.number().int().min(0).max(20).optional(),
@@ -148,7 +161,10 @@ export const eventCreateSchema = z.object({
   description: trimmedOptionalString(2000),
   imageUrl: optionalImageUrlString,
   eventType: eventTypeOverridesSchema,
-  gameSystem: z.string().trim().min(1).default("D&D"),
+  // Defaults to the kind's game name (D&D for TTRPG) when left out.
+  gameSystem: z.string().trim().min(1).optional(),
+  // K01: signup limit for events without table seating.
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
   startAt: eventDateSchema,
   endAt: eventDateSchema,
   signupOpensAt: eventDateSchema.optional(),
@@ -329,6 +345,7 @@ export const eventUpdateSchema = z.object({
       .optional(),
   ),
   gameSystem: z.string().trim().min(1).optional(),
+  capacity: z.number().int().min(1).max(10000).nullable().optional(),
   startAt: eventDateSchema.optional(),
   endAt: eventDateSchema.optional(),
   shortageAlertHoursBefore: z.number().int().min(1).max(168).nullable().optional(),
@@ -356,7 +373,8 @@ export const eventSeriesCreateSchema = z.object({
   signupCloseHoursBefore: z.number().int().min(0).default(1),
   defaultRoleCleanupDays: z.number().int().min(1).default(7),
   defaultTitle: z.string().trim().min(1).max(120).optional(),
-  defaultGameSystem: z.string().trim().min(1).default("D&D"),
+  defaultGameSystem: z.string().trim().min(1).optional(),
+  defaultCapacity: z.number().int().min(1).max(10000).nullable().optional(),
   defaultDescription: trimmedOptionalString(2000),
   defaultImageUrl: optionalImageUrlString,
   defaultStartHour: z.number().int().min(0).max(23).default(18),
@@ -1256,3 +1274,4 @@ export * from "./attendee-messages.js";
 import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./attendee-messages.js";
 export * from "./natural-time.js";
 export * from "./calendar.js";
+export * from "./event-kinds.js";

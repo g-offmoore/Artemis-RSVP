@@ -5,6 +5,8 @@ import { useSearchParams } from "next/navigation";
 import { CalendarPlus, CalendarRange } from "lucide-react";
 import { ActionState, createEventAction, createRecurringEventAction, previewEventTimeAction } from "./actions";
 import { GuildSummary, ChannelSummary } from "../src/lib/artemis-api";
+import { EVENT_KIND_PRESETS, type EventKind } from "@artemis/domain/event-kinds";
+import { CapacityField, GameField, KindSelect, KindSettingsFields } from "./event-kind-fields";
 
 const initialState: ActionState = { ok: false, message: "" };
 
@@ -35,6 +37,7 @@ export function EventCreateForm({
   const [channelsLoading, setChannelsLoading] = useState(false);
   const [selectedChannelId, setSelectedChannelId] = useState(defaultChannelId ?? "");
   const [signupOptionsExpanded, setSignupOptionsExpanded] = useState(false);
+  const [kind, setKind] = useState<EventKind>("TTRPG");
   const searchParams = useSearchParams();
   const prefilledDate = searchParams.get("createDate") ?? undefined;
   // P03 quick time entry: fills the exact fields below for review.
@@ -152,7 +155,7 @@ export function EventCreateForm({
 
         <label>
           Event name
-          <input name="title" required maxLength={120} placeholder="D&D Thursday Night" />
+          <input name="title" required maxLength={120} placeholder="Thursday game night" />
         </label>
 
         <label>
@@ -176,14 +179,11 @@ export function EventCreateForm({
           Recurring series
         </label>
 
-        <label>
-          Game
-          <select name="gameSystem" defaultValue="D&D">
-            <option value="D&D">D&amp;D</option>
-            <option value="Daggerheart">Daggerheart</option>
-            <option value="Board Game">Board Game</option>
-          </select>
-        </label>
+        <KindSelect value={kind} onChange={setKind} />
+
+        <GameField placeholder={EVENT_KIND_PRESETS[kind].defaultGameSystem} />
+
+        {!EVENT_KIND_PRESETS[kind].switches.requiresTableAssignment ? <CapacityField /> : null}
 
         {!isRecurring && (
           <>
@@ -281,42 +281,11 @@ export function EventCreateForm({
             style={{ fontSize: "0.8rem", marginBottom: "0.75rem" }}
             onClick={() => setSignupOptionsExpanded((e) => !e)}
           >
-            {signupOptionsExpanded ? "Hide signup options" : "Customize signup options (optional)"}
+            {signupOptionsExpanded ? "Hide signup settings" : "Change signup settings (optional)"}
           </button>
 
           {signupOptionsExpanded && (
-            <>
-              <input type="hidden" name="_signupOptionsSubmitted" value="1" />
-              <div className="field" style={{ marginBottom: "0.75rem" }}>
-                <label>
-                  Signup profile name
-                  <input name="eventTypeName" maxLength={120} defaultValue="D&D Session Night" style={{ marginTop: "0.25rem" }} />
-                </label>
-              </div>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(18rem, 1fr))", gap: "0.5rem 1.5rem", marginBottom: "0.75rem" }}>
-                {[
-                  { key: "requiresRsvp", label: "Requires RSVP", defaultChecked: true },
-                  { key: "allowsGuests", label: "Allows guests", defaultChecked: true },
-                  { key: "requiresAmbassadors", label: "Requires ambassadors", defaultChecked: true },
-                  { key: "requiresTableAssignment", label: "Table assignment", defaultChecked: true },
-                  { key: "usesPlayerCategories", label: "Player categories (Normal/Heroic)", defaultChecked: true },
-                  { key: "createsTemporaryRoles", label: "Temporary Discord roles", defaultChecked: true },
-                  { key: "requiresAttendanceConfirmation", label: "Attendance confirmation", defaultChecked: true },
-                  { key: "sendsFeedbackPrompts", label: "Feedback prompts", defaultChecked: true },
-                  { key: "usesWaitlist", label: "Waitlist", defaultChecked: true },
-                  { key: "allowsNameOnlyWalkIns", label: "Name-only walk-ins", defaultChecked: true },
-                ].map(({ key, label, defaultChecked }) => (
-                  <label key={key} style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem" }}>
-                    <input type="checkbox" name={key} value="true" defaultChecked={defaultChecked} />
-                    {label}
-                  </label>
-                ))}
-              </div>
-              <label style={{ display: "flex", gap: "0.5rem", alignItems: "center", fontSize: "0.875rem", marginBottom: "0.75rem" }}>
-                Max guests per RSVP:
-                <input name="maxGuestsPerRsvp" type="number" min={0} max={20} defaultValue={3} style={{ width: "4rem" }} />
-              </label>
-            </>
+            <KindSettingsFields key={kind} kind={kind} />
           )}
         </div>
 

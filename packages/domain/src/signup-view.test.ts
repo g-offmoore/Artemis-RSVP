@@ -88,7 +88,7 @@ describe("buildSignupView (P01)", () => {
     );
     expect(view.state).toBe("HOST");
     expect(view.actions).toEqual(["EDIT_TABLE"]);
-    expect(text(view)).toContain("**Ana's Table** (Heroic, 5–6 seats)");
+    expect(text(view)).toContain("**Ana's Table** (Heroic, 5 to 6 seats)");
   });
 
   it("waitlisted after release: plain-language reason, no table", () => {
@@ -97,7 +97,7 @@ describe("buildSignupView (P01)", () => {
       assignment: { status: "CONFIRMED_WAITLISTED", tableTitle: null },
     });
     expect(view.state).toBe("WAITLISTED");
-    expect(text(view)).toContain("compatible Heroic seat");
+    expect(text(view)).toContain("No Heroic seat is free");
     expect(view.actions).toContain("CANCEL_SIGNUP");
   });
 

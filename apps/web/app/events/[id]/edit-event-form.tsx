@@ -3,6 +3,7 @@
 import { useActionState, useMemo, useState } from "react";
 import { Save } from "lucide-react";
 import { ActionState, updateEventAction } from "../../actions";
+import { CapacityField, GameField } from "../../event-kind-fields";
 
 const initialState: ActionState = { ok: false, message: "" };
 
@@ -25,6 +26,7 @@ export function EditEventForm({
   defaultShortageAlertHours,
   defaultReminderOffsetsMinutes,
   defaultReminderText,
+  defaultCapacity,
 }: {
   eventId: string;
   defaultTitle: string;
@@ -44,6 +46,7 @@ export function EditEventForm({
   defaultShortageAlertHours?: number | null;
   defaultReminderOffsetsMinutes?: number[];
   defaultReminderText?: string | null;
+  defaultCapacity?: number | null;
 }) {
   const [state, formAction, pending] = useActionState(
     updateEventAction,
@@ -84,14 +87,8 @@ export function EditEventForm({
         </label>
         <label>Event type<select name="eventType" defaultValue={defaultEventType ?? "ONE_SHOT"}><option value="ONE_SHOT">One-shot</option><option value="SERIES_OCCURRENCE">Series occurrence</option></select></label>
         <label>Event status<select name="status" defaultValue={defaultStatus ?? "SCHEDULED"}><option value="DRAFT">Draft</option><option value="SCHEDULED">Scheduled</option><option value="CANCELLED">Cancelled</option></select></label>
-        <label>
-          Game
-          <select name="gameSystem" defaultValue={defaultGameSystem}>
-            <option value="D&D">D&amp;D</option>
-            <option value="Daggerheart">Daggerheart</option>
-            <option value="Board Game">Board Game</option>
-          </select>
-        </label>
+        <GameField defaultValue={defaultGameSystem} />
+        <CapacityField defaultValue={defaultCapacity} />
         <label>
           Date
           <input name="date" type="date" required defaultValue={defaultDate} />

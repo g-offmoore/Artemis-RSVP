@@ -30,6 +30,7 @@ export type EventSummary = {
   title: string;
   status: string;
   gameSystem: string;
+  capacity?: number | null;
   channelId: string;
   messageId?: string;
   startAt: string;
@@ -135,6 +136,10 @@ export type EventSeriesDetail = EventSeriesSummary & {
 export type EventTypeConfig = {
   id: string;
   name: string;
+  kind?: string;
+  attendeeLabel?: string | null;
+  hostLabel?: string | null;
+  groupLabel?: string | null;
   requiresRsvp: boolean;
   allowsGuests: boolean;
   maxGuestsPerRsvp: number;

@@ -11,6 +11,7 @@ import {
   cursorAfterOccurrenceKey,
   occurrenceKeyFor,
   parseOccurrenceKey,
+  eventKindPreset,
 } from "@artemis/domain";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { EventsService } from "./events.service.js";
@@ -29,7 +30,8 @@ export class EventSeriesService {
     // EventType + EventSeries are created together so a failure partway through
     // never leaves an orphaned EventType row with no owning series.
     return this.prisma.client.$transaction(async (tx) => {
-      const eventType = await createEventType(tx, input.guildId, input.eventType, input.defaultGameSystem);
+      const defaultGameSystem = input.defaultGameSystem ?? eventKindPreset(input.eventType.kind).defaultGameSystem;
+      const eventType = await createEventType(tx, input.guildId, input.eventType, defaultGameSystem);
       return tx.eventSeries.create({
         data: {
           guildId: input.guildId,
@@ -41,7 +43,8 @@ export class EventSeriesService {
           signupCloseHoursBefore: input.signupCloseHoursBefore,
           defaultRoleCleanupDays: input.defaultRoleCleanupDays,
           defaultTitle: input.defaultTitle ?? input.name,
-          defaultGameSystem: input.defaultGameSystem,
+          defaultGameSystem,
+          defaultCapacity: input.defaultCapacity ?? null,
           defaultDescription: input.defaultDescription,
           defaultImageUrl: input.defaultImageUrl,
           defaultStartHour: input.defaultStartHour,
@@ -211,6 +214,10 @@ export class EventSeriesService {
     // never affects siblings or the series template.
     const eventTypeOverrides = {
       name: series.eventType.name,
+      kind: series.eventType.kind,
+      attendeeLabel: series.eventType.attendeeLabel,
+      hostLabel: series.eventType.hostLabel,
+      groupLabel: series.eventType.groupLabel,
       requiresRsvp: series.eventType.requiresRsvp,
       allowsGuests: series.eventType.allowsGuests,
       maxGuestsPerRsvp: series.eventType.maxGuestsPerRsvp,
@@ -266,6 +273,7 @@ export class EventSeriesService {
             imageUrl: series.defaultImageUrl ?? undefined,
             eventType: eventTypeOverrides,
             gameSystem: series.defaultGameSystem,
+            capacity: series.defaultCapacity,
             startAt: startAt.toISOString(),
             endAt: endAt.toISOString(),
             signupOpensAt: signupOpensAt?.toISOString(),

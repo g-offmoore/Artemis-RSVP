@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import { discordTimestamp, type SignupView } from "./signup-view.js";
+import { capitalize } from "./event-kinds.js";
 
 // ─── Reminder policy ────────────────────────────────────────────────────────
 
@@ -114,7 +115,9 @@ export function rsvpConfirmationMessage(input: {
   ];
   if (view.guests.length) lines.push(`Guests: ${view.guests.join(", ")}`);
   if (view.assignmentsAt) {
-    lines.push(`Tables are assigned ${discordTimestamp(view.assignmentsAt, "f")}. Artemis will tell you where you're sitting.`);
+    lines.push(
+      `${capitalize(view.wording.groups)} are assigned ${discordTimestamp(view.assignmentsAt, "f")}. Artemis will tell you where you're sitting.`,
+    );
   }
   lines.push(MANAGE_LINE);
   return lines.join("\n");
@@ -139,11 +142,17 @@ export function attendeeReminderMessage(input: {
     if (view.state === "WAITLISTED") {
       // Never confirmed-seat language for the waitlist.
       lines.push(`Reminder: **${input.eventTitle}** starts ${when(input.startAt)}.`);
-      lines.push("You're on the waitlist and don't have a seat yet. If one opens, Artemis will let you know.");
+      lines.push(
+        view.wording.seated
+          ? "You're on the waitlist and don't have a seat yet. If one opens, Artemis will let you know."
+          : "You're on the waitlist. If a spot opens, you'll move up automatically.",
+      );
     } else if (view.state === "PLAYER" || view.state === "PLAYER_BACKUP") {
       lines.push(`Reminder: you're signed up for **${input.eventTitle}**, starting ${when(input.startAt)}.`);
-      if (view.tableTitle) lines.push(`Your table: **${view.tableTitle}**`);
-      else if (view.assignmentsAt) lines.push(`Tables are assigned ${discordTimestamp(view.assignmentsAt, "f")}.`);
+      if (view.tableTitle) lines.push(`Your ${view.wording.group}: **${view.tableTitle}**`);
+      else if (view.assignmentsAt) {
+        lines.push(`${capitalize(view.wording.groups)} are assigned ${discordTimestamp(view.assignmentsAt, "f")}.`);
+      }
     } else {
       return null;
     }

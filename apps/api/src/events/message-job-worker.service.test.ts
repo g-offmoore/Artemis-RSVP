@@ -39,6 +39,8 @@ describe("MessageJobWorkerService PREFLIGHT dispatch", () => {
     const event = {
       id: "evt-1",
       title: "Thursday D&D",
+      gameSystem: "D&D",
+      eventType: { kind: "TTRPG", usesPlayerCategories: true, requiresTableAssignment: true },
       startAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
       createdByDiscordId: "organizer-1",
       tables: [{ tableType: "HEROIC", ambassadorProfileId: "amb-1" }],
@@ -64,12 +66,12 @@ describe("MessageJobWorkerService PREFLIGHT dispatch", () => {
 
     const [, messageInit] = fetchMock.mock.calls[1];
     const content = JSON.parse(messageInit.body).content as string;
-    expect(content).toContain("24-hour preflight");
-    expect(content).toContain("NORMAL: 0 seated, 2 waitlisted"); // p1 + guest p3, no NORMAL table
-    expect(content).toContain("⚠️ NO DM"); // NORMAL track has no table
-    expect(content).toContain("Backup DMs available:** 1");
-    expect(content).toContain("Guests:** 1 registered (1 currently waitlisted)");
-    expect(content).toMatch(/private to you as the event organizer/i);
+    expect(content).toContain("24-hour check");
+    expect(content).toContain("Normal: 0 seated, 2 waitlisted, 0 tables"); // p1 + guest p3, no NORMAL table
+    expect(content).toContain("⚠️ no DM"); // NORMAL track has no table
+    expect(content).toContain("Backup DMs:** 1");
+    expect(content).toContain("Guests:** 1 (1 waitlisted)");
+    expect(content).toMatch(/only you get this message/i);
     expect(content).toMatch(/nothing is locked yet/i);
   });
 });

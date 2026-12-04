@@ -30,7 +30,8 @@ import {
   describeEventTime,
   eventPostView,
   parseNaturalEventTime,
-  eventVocabulary as sharedEventVocabulary,
+  capitalize,
+  wordingFor,
   parseBackupDmCustomId,
   parseEventDateTimeParts,
   signupPanelButtons,
@@ -156,7 +157,7 @@ function buildCommands() {
     .addSubcommand((subcommand) =>
       subcommand
         .setName("create")
-        .setDescription("Create a store event")
+        .setDescription("Create an event")
         .addStringOption((option) =>
           option.setName("name").setDescription("Event name").setRequired(true),
         )
@@ -212,7 +213,7 @@ function buildCommands() {
     .addSubcommand((subcommand) =>
       subcommand
         .setName("assign")
-        .setDescription("Run table assignment")
+        .setDescription("Run seating for an event")
         .addStringOption((option) =>
           option.setName("id").setDescription("Event ID").setRequired(true),
         ),
@@ -220,7 +221,7 @@ function buildCommands() {
     .addSubcommand((subcommand) =>
       subcommand
         .setName("table")
-        .setDescription("Sign up to host a table")
+        .setDescription("Sign up to host at an event")
         .addStringOption((option) =>
           option
             .setName("event_id")
@@ -230,7 +231,7 @@ function buildCommands() {
         .addStringOption((option) =>
           option
             .setName("type")
-            .setDescription("D&D table type")
+            .setDescription("Table type (D&D events only)")
             .addChoices(
               { name: "Normal", value: "NORMAL" },
               { name: "Heroic", value: "HEROIC" },
@@ -240,19 +241,19 @@ function buildCommands() {
         .addIntegerOption((option) =>
           option
             .setName("soft_cap")
-            .setDescription("Preferred table size")
+            .setDescription("Preferred size")
             .setMinValue(1)
             .setMaxValue(20),
         )
         .addIntegerOption((option) =>
           option
             .setName("hard_cap")
-            .setDescription("Maximum table size")
+            .setDescription("Maximum size")
             .setMinValue(1)
             .setMaxValue(20),
         )
         .addStringOption((option) =>
-          option.setName("title").setDescription("Optional table title"),
+          option.setName("title").setDescription("Name (optional)"),
         ),
     );
 
@@ -518,7 +519,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
       hardCap: interaction.options.getInteger("hard_cap") ?? 7,
     });
     await interaction.editReply({
-      content: `${vocabulary.hostSingular} registration recorded: ${table.title} (${formatTableType(table.tableType, vocabulary)}, ${table.softCap}/${table.hardCap}).`,
+      content: `You're running **${table.title}** (${formatTableType(table.tableType, vocabulary)}, ${table.softCap} to ${table.hardCap} seats).`,
     });
   }
 }
@@ -660,8 +661,8 @@ async function handleButton(interaction: Interaction & { customId: string }) {
         memberDiscordRoleIds: extractMemberRoleIds(interaction.member),
       });
       return adding
-        ? `You're now also available as a backup ${view.hostSingular}.`
-        : `You're no longer a backup ${view.hostSingular}. Your player signup is unchanged.`;
+        ? `You're also a backup ${view.hostSingular} now.`
+        : `You're no longer a backup ${view.hostSingular}. You're still signed up.`;
     });
     return;
   }
@@ -746,8 +747,8 @@ async function handleButton(interaction: Interaction & { customId: string }) {
     });
     await interaction.editReply({
       content: vocabulary.usesDndCategories
-        ? `You're registered as ${formatCategory(selectedCategory)}. Use the Guests button if you're bringing anyone.`
-        : "You're registered for this event. Use the Guests button if you're bringing anyone.",
+        ? `You're signed up as ${formatCategory(selectedCategory)}. Use **My signup** to add guests.`
+        : "You're signed up. Use **My signup** to add guests.",
     });
     await refreshEventMessage(interaction, eventId);
     return;
@@ -844,16 +845,23 @@ async function handleButton(interaction: Interaction & { customId: string }) {
     // event/series configuration so each program can ask its own questions.
     const event = await api.getEvent(eventId);
     const vocabulary = eventVocabulary(event);
+    if (!vocabulary.hostsEnabled) {
+      await interaction.reply({
+        content: `This event doesn't take ${vocabulary.hostSingular} signups.`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
     const modal = new ModalBuilder()
       .setCustomId(`host-modal:${eventId}`)
-      .setTitle(`${vocabulary.hostSingular} Signup`);
+      .setTitle(`${vocabulary.hostSingular} signup`);
     const components: ActionRowBuilder<ModalActionRowComponentBuilder>[] = [
       new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId("tableTitle")
-          .setLabel("Table title")
+          .setLabel(`${capitalize(vocabulary.group)} name`)
           .setStyle(TextInputStyle.Short)
-          .setPlaceholder(`${vocabulary.hostSingular}'s Table`)
+          .setPlaceholder(`${vocabulary.hostSingular}'s ${vocabulary.group}`)
           .setRequired(false),
       ),
     ];
@@ -875,7 +883,7 @@ async function handleButton(interaction: Interaction & { customId: string }) {
       new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId("softCap")
-          .setLabel("Preferred table size")
+          .setLabel("Preferred size")
           .setStyle(TextInputStyle.Short)
           .setPlaceholder("6")
           .setRequired(false),
@@ -883,7 +891,7 @@ async function handleButton(interaction: Interaction & { customId: string }) {
       new ActionRowBuilder<ModalActionRowComponentBuilder>().addComponents(
         new TextInputBuilder()
           .setCustomId("hardCap")
-          .setLabel("Maximum table size")
+          .setLabel("Maximum size")
           .setStyle(TextInputStyle.Short)
           .setPlaceholder("7")
           .setRequired(false),
@@ -1176,7 +1184,7 @@ async function handleModal(interaction: Interaction & { customId: string }) {
     });
 
     await interaction.editReply({
-      content: `${vocabulary.hostSingular} registration recorded: ${table.title} (${formatTableType(table.tableType, vocabulary)}, ${table.softCap}/${table.hardCap}).`,
+      content: `You're running **${table.title}** (${formatTableType(table.tableType, vocabulary)}, ${table.softCap} to ${table.hardCap} seats).`,
     });
     await refreshEventMessage(interaction, eventId);
   }
@@ -1346,8 +1354,17 @@ function formatCategory(category: string) {
   return category.charAt(0).toUpperCase() + category.slice(1).toLowerCase();
 }
 
-function eventVocabulary(event: { gameSystem?: string }) {
-  return sharedEventVocabulary(event.gameSystem);
+// K01: words come from the event type (wordingFor), not the game name.
+function eventVocabulary(event: { gameSystem?: string; eventType?: Parameters<typeof wordingFor>[0] }) {
+  const w = wordingFor(event.eventType, event.gameSystem);
+  return {
+    usesDndCategories: w.usesCategories,
+    hostSingular: w.host,
+    hostPlural: w.hosts,
+    attendeePlural: w.attendees,
+    group: w.group,
+    hostsEnabled: w.hostsEnabled,
+  };
 }
 
 function formatTableType(
