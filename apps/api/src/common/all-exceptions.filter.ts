@@ -7,6 +7,7 @@ import {
   Logger,
 } from "@nestjs/common";
 import { AlertService } from "./alert.service.js";
+import { redactUrl } from "./redact-url.js";
 
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
@@ -34,7 +35,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     this.logger.error(
       {
         method: request.method,
-        url: request.url,
+        url: redactUrl(request.url),
         statusCode,
         error: exception instanceof Error ? exception.message : String(exception),
       },
@@ -45,7 +46,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       void this.alerts
         .sendOpsAlert("API server error", {
           method: request.method,
-          url: request.url,
+          url: redactUrl(request.url),
           error: exception instanceof Error ? exception.message : String(exception),
         })
         .catch(() => undefined);

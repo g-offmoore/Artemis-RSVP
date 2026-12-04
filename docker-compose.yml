@@ -46,6 +46,8 @@ services:
       METRICS_TOKEN: ${METRICS_TOKEN:?METRICS_TOKEN is required}
       DISCORD_TOKEN: ${DISCORD_TOKEN:?DISCORD_TOKEN is required}
       DISCORD_OPS_WEBHOOK_URL: ${DISCORD_OPS_WEBHOOK_URL:-}
+      # P04: calendar feed links point at the public site.
+      PUBLIC_BASE_URL: ${WEB_APP_URL:?WEB_APP_URL is required}
     expose:
       - "3000"
     healthcheck:

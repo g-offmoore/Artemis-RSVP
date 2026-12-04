@@ -43,7 +43,7 @@ describe("buildSignupView (P01)", () => {
     const view = buildSignupView(input());
     expect(view.state).toBe("NONE");
     expect(view.actions).toEqual(["JOIN", "RUN_TABLE"]);
-    expect(ids(view)).toEqual(["join-cat:e1:NORMAL", "join-cat:e1:HEROIC", "host:e1", "me-refresh:e1"]);
+    expect(ids(view)).toEqual(["join-cat:e1:NORMAL", "join-cat:e1:HEROIC", "host:e1", "me-calendar:e1", "me-refresh:e1"]);
     expect(text(view)).toContain("Pick how you want to play");
   });
 
@@ -126,7 +126,7 @@ describe("buildSignupView (P01)", () => {
   it("cancelled event: no actions", () => {
     const view = buildSignupView(input(player, { status: "CANCELLED" }));
     expect(view.actions).toEqual([]);
-    expect(ids(view)).toEqual(["me-refresh:e1"]);
+    expect(ids(view)).toEqual(["me-calendar:e1", "me-refresh:e1"]);
     expect(text(view)).toContain("cancelled");
   });
 

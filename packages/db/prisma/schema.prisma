@@ -207,6 +207,34 @@ model GuildSettings {
   updatedAt                DateTime @updatedAt
 }
 
+enum CalendarFeedScope {
+  GUILD
+  SERIES
+  PERSONAL
+}
+
+// P04: a subscribable .ics link. The link carries a random token; only its
+// SHA-256 hash is stored, so a database read cannot recreate a working link.
+// Revoking sets revokedAt; a new link means a new row and token.
+model CalendarFeed {
+  id                 String            @id @default(cuid())
+  guildId            String
+  scope              CalendarFeedScope
+  // SERIES feeds only.
+  seriesId           String?
+  // PERSONAL feeds only: whose signups the feed shows.
+  discordUserId      String?
+  tokenHash          String            @unique
+  label              String?
+  createdByDiscordId String
+  revokedAt          DateTime?
+  lastAccessedAt     DateTime?
+  createdAt          DateTime          @default(now())
+
+  @@index([guildId, scope])
+  @@index([guildId, discordUserId])
+}
+
 // P03: a previewed event waiting for its creator to confirm. The id is a
 // random capability token; confirming is bound to the same Discord user,
 // expires, and can happen once (eventId records the result).
@@ -357,6 +385,9 @@ model Event {
   // Short publish lease (F04): serializes Discord post creation so concurrent
   // publishes cannot each create a public message.
   publishLockUntil            DateTime?
+  // P04: calendar feed revision. Incremented when anything shown in a
+  // calendar entry changes (title, description, time, cancellation).
+  calendarSequence            Int                  @default(0)
   feedbackWindowHours         Int                  @default(72)
   assignmentNotifiedAt        DateTime?
   lockedAt                    DateTime?

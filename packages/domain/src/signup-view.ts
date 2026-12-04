@@ -49,6 +49,10 @@ export const SIGNUP_IDS = {
   // P02 notification controls.
   reminders: (eventId: string, change: "off" | "on") => `panel-remind:${eventId}:${change}`,
   optionalDms: (eventId: string, change: "off" | "on") => `panel-dms:${eventId}:${change}`,
+  // P04 personal calendar link. The event id only says which panel to return to.
+  calendar: (eventId: string) => `me-calendar:${eventId}`,
+  calendarNew: (eventId: string) => `me-calendar-new:${eventId}`,
+  calendarOff: (eventId: string) => `me-calendar-off:${eventId}`,
 } as const;
 
 export type SignupCategory = "NORMAL" | "HEROIC" | "MIXED";
@@ -495,7 +499,51 @@ export function signupPanelButtons(view: SignupView): ButtonDescriptor[][] {
         break;
     }
   }
-  buttons.push({ customId: SIGNUP_IDS.refresh(id), label: "Refresh", style: "secondary" });
+  buttons.push(
+    { customId: SIGNUP_IDS.calendar(id), label: "Calendar link", style: "secondary" },
+    { customId: SIGNUP_IDS.refresh(id), label: "Refresh", style: "secondary" },
+  );
+  return chunkButtons(buttons);
+}
+
+// ─── P04 personal calendar link ─────────────────────────────────────────────
+
+export type CalendarLinkStatus = { active: boolean; createdAt?: string | null };
+
+export function calendarLinkText(status: CalendarLinkStatus, link?: { url: string; webcalUrl: string }): string {
+  const lines = ["**Your calendar link**"];
+  if (link) {
+    lines.push(
+      "Add this link to Google Calendar, Apple Calendar or Outlook as a subscribed calendar (\"From URL\"):",
+      `<${link.url}>`,
+      `On Apple devices you can open <${link.webcalUrl}> instead.`,
+      "",
+      "Keep it private: anyone with the link can see the events you signed up for. " +
+        "Artemis won't show this link again; make a new one if you lose it.",
+    );
+  } else if (status.active) {
+    lines.push(
+      "Your link is on. Artemis can't show it again. If you lost it or shared it by mistake, make a new link; the old one stops working.",
+    );
+  } else {
+    lines.push("Get a link that shows the events you signed up for, in your own calendar app.");
+  }
+  lines.push(
+    "",
+    "Calendar apps check the link on their own schedule (often every few hours), so changes are not instant. " +
+      "Changes in your calendar app do not change your signup.",
+  );
+  return lines.join("\n");
+}
+
+export function calendarLinkButtons(eventId: string, status: CalendarLinkStatus): ButtonDescriptor[][] {
+  const buttons: ButtonDescriptor[] = status.active
+    ? [
+        { customId: SIGNUP_IDS.calendarNew(eventId), label: "New link", style: "primary" },
+        { customId: SIGNUP_IDS.calendarOff(eventId), label: "Turn off", style: "danger" },
+      ]
+    : [{ customId: SIGNUP_IDS.calendarNew(eventId), label: "Get my link", style: "primary" }];
+  buttons.push({ customId: SIGNUP_IDS.refresh(eventId), label: "Back to my signup", style: "secondary" });
   return chunkButtons(buttons);
 }
 

@@ -24,6 +24,8 @@ import {
   EventDateTimeInputError,
   cancelConfirmButtons,
   cancelConfirmText,
+  calendarLinkButtons,
+  calendarLinkText,
   discordTimestamp,
   describeEventTime,
   eventPostView,
@@ -596,6 +598,40 @@ async function handleButton(interaction: Interaction & { customId: string }) {
       return;
     }
     await joinEvent(interaction, eventId, category ?? "NORMAL");
+    return;
+  }
+
+  // P04: personal calendar link, shown in place of the signup panel. The
+  // link is only ever shown right after it is made.
+  if (action === "me-calendar" || action === "me-calendar-new" || action === "me-calendar-off") {
+    await interaction.deferUpdate();
+    const guildId = interaction.guildId;
+    if (!guildId) {
+      await interaction.editReply({ content: "Calendar links work inside a server.", components: [] });
+      return;
+    }
+    try {
+      if (action === "me-calendar-new") {
+        const link = await api.createCalendarLink(guildId, interaction.user.id);
+        const status = { active: true };
+        await interaction.editReply({
+          content: calendarLinkText(status, link),
+          components: discordRows(calendarLinkButtons(eventId, status)),
+        });
+        return;
+      }
+      if (action === "me-calendar-off") {
+        await api.revokeCalendarLink(guildId, interaction.user.id);
+      }
+      const status = await api.getCalendarLinkStatus(guildId, interaction.user.id);
+      const notice = action === "me-calendar-off" ? "Your calendar link is turned off.\n\n" : "";
+      await interaction.editReply({
+        content: notice + calendarLinkText(status),
+        components: discordRows(calendarLinkButtons(eventId, status)),
+      });
+    } catch (error) {
+      await interaction.editReply({ content: userFacingError(error), components: [] });
+    }
     return;
   }
 

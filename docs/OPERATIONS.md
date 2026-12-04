@@ -217,6 +217,18 @@ When it is on:
 
 A DM that Discord refuses (for example, the player blocks DMs from server members) is marked failed on the event's **Discord Sync** panel. The signup itself is not affected.
 
+### Calendar Subscriptions
+
+Artemis can publish events as calendar subscription links (`.ics`) that Google Calendar, Apple Calendar and Outlook can subscribe to.
+
+- **Server and series links (staff):** on the dashboard's **Calendar** page, under **Calendar subscriptions**. Nothing is published until staff create a link. A link shows posted events (title, time, description, game and Discord post link), from 30 days ago to 180 days ahead. It never shows who signed up.
+- **Personal links (members):** the **Calendar link** button in a member's **My signup** panel. It shows only that member's own signups and tables they run. Their table appears only after seating is released. It never shows guests, preferences or other members.
+- **Shown once:** Artemis stores only a hash of each link, so a link can't be shown again. Members who lose theirs choose **New link**, which turns off the old one.
+- **Turning links off:** staff turn off a server or series link with **Turn off** on the Calendar page. Members turn off their own with **Turn off** in the Calendar link panel. **Turn off all personal links** is for emergencies, such as links being posted publicly. A turned-off link returns "not found" from then on.
+- **Not instant:** calendar apps check links on their own schedule, from every few minutes to about a day (Google Calendar is often several hours). Artemis asks for hourly checks, but apps may ignore that. Players should check Discord for last-minute changes.
+- **One-way:** changes made in a calendar app do not reach Artemis. Edits and cancellations in Artemis keep the same calendar entry and mark it updated. Cancelled events stay in the feed as cancelled, so subscribed calendars show or remove them.
+- **Links and logs:** links use `PUBLIC_BASE_URL`, which Compose sets from `WEB_APP_URL`. Caddy already sends `/api/v1/*` to the API, so no proxy change is needed. The API request log and ops alerts replace the token with `[redacted]`. Caddy has no access log configured. If you add one, redact `/api/v1/calendar/` paths there too. Feed requests share the API's rate limit (120 a minute per address).
+
 ### Image URL Support
 
 Events support an optional image URL. The image appears in the Discord embed and in the dashboard event detail.

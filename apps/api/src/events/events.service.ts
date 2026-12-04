@@ -365,10 +365,15 @@ export class EventsService {
       updates.attendeeReminderOffsetsMinutes = input.attendeeReminderOffsetsMinutes;
     if (input.attendeeReminderText !== undefined) updates.attendeeReminderText = input.attendeeReminderText;
 
+    // P04: a change calendar subscribers can see bumps the calendar revision.
+    const calendarVisible = ["title", "description", "startAt", "endAt", "gameSystem"].some(
+      (field) => field in updates,
+    );
     const event = await this.prisma.client.event.update({
       where: { id },
       data: {
         ...updates,
+        ...(calendarVisible ? { calendarSequence: { increment: 1 } } : {}),
         auditLogs: {
           create: {
             guildId: existing.guildId,
@@ -433,6 +438,8 @@ export class EventsService {
       where: { id },
       data: {
         status: "CANCELLED",
+        // P04: calendar apps see the cancellation as a newer revision.
+        calendarSequence: { increment: 1 },
         auditLogs: {
           create: {
             guildId: existing.guildId,

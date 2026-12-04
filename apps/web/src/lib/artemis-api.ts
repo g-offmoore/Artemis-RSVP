@@ -229,3 +229,17 @@ export type EventDetail = EventSummary & {
     deletedAt?: string | null;
   }>;
 };
+
+// P04 calendar feeds. Tokens are never returned after creation.
+export type CalendarFeedSummary = {
+  id: string;
+  scope: "GUILD" | "SERIES";
+  seriesId: string | null;
+  seriesName: string | null;
+  label: string | null;
+  createdByDiscordId: string;
+  createdAt: string;
+  lastAccessedAt: string | null;
+};
+
+export type CalendarFeedList = { feeds: CalendarFeedSummary[]; personalCount: number };

@@ -1255,3 +1255,4 @@ export * from "./signup-view.js";
 export * from "./attendee-messages.js";
 import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./attendee-messages.js";
 export * from "./natural-time.js";
+export * from "./calendar.js";

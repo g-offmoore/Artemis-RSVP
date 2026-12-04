@@ -28,6 +28,8 @@ const envSchema = z.object({
   METRICS_TOKEN: optionalString,
   DISCORD_TOKEN: optionalString,
   DISCORD_OPS_WEBHOOK_URL: optionalUrl,
+  // P04: public site origin used to build calendar feed links.
+  PUBLIC_BASE_URL: optionalUrl,
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

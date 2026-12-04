@@ -915,3 +915,69 @@ export async function previewEventTimeAction(text: string, timeZone: string): Pr
     };
   }
 }
+
+// ─── Calendar feeds (P04, staff) ──────────────────────────────────────────
+
+export type CalendarFeedActionState = ActionState & { url?: string; webcalUrl?: string };
+
+export async function createCalendarFeedAction(
+  _state: CalendarFeedActionState = emptyState,
+  formData: FormData,
+): Promise<CalendarFeedActionState> {
+  const session = await requireSession();
+  const scope = valueOf(formData, "scope") === "SERIES" ? "SERIES" : "GUILD";
+  try {
+    const result = await artemisApi<{ url: string; webcalUrl: string }>("/api/v1/calendar-feeds", {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: {
+        guildId: session.activeGuildId,
+        scope,
+        seriesId: scope === "SERIES" ? optionalValueOf(formData, "seriesId") : undefined,
+        label: optionalValueOf(formData, "label"),
+        createdByDiscordId: session.discordUserId,
+      },
+    });
+    revalidatePath("/calendar");
+    // The link is shown once; only its hash is stored.
+    return { ok: true, message: "Calendar link created. Copy it now; it won't be shown again.", ...result };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function revokeCalendarFeedAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const feedId = valueOf(formData, "feedId");
+  try {
+    await artemisApi(`/api/v1/calendar-feeds/${encodeURIComponent(feedId)}`, {
+      method: "DELETE",
+      guildId: session.activeGuildId,
+    });
+    revalidatePath("/calendar");
+    return { ok: true, message: "Link turned off. Calendars using it stop updating." };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}
+
+export async function revokeAllPersonalFeedsAction(
+  _state: ActionState = emptyState,
+  _formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  try {
+    const result = await artemisApi<{ revoked: number }>("/api/v1/calendar-feeds/personal/revoke-all", {
+      method: "POST",
+      guildId: session.activeGuildId,
+      body: { guildId: session.activeGuildId },
+    });
+    revalidatePath("/calendar");
+    return { ok: true, message: `Turned off ${result.revoked} personal link(s). Members can make new ones from the bot.` };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
+}

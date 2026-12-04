@@ -224,3 +224,18 @@ export class AmbassadorGuildScopeGuard extends ResourceGuildScopeGuard {
     return ambassador?.guildId ?? null;
   }
 }
+
+@Injectable()
+export class CalendarFeedGuildScopeGuard extends ResourceGuildScopeGuard {
+  constructor(reflector: Reflector, prisma: PrismaService) {
+    super(reflector, prisma, "Calendar feed");
+  }
+
+  protected async loadResourceGuildId(id: string): Promise<string | null> {
+    const feed = await this.prisma.client.calendarFeed.findUnique({
+      where: { id },
+      select: { guildId: true },
+    });
+    return feed?.guildId ?? null;
+  }
+}

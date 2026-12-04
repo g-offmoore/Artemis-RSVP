@@ -69,6 +69,29 @@ export class ArtemisApi {
     });
   }
 
+  /** P04: whether the actor has a personal calendar link (never the link itself). */
+  async getCalendarLinkStatus(guildId: string, discordUserId: string): Promise<{ active: boolean; createdAt: string | null }> {
+    return this.request(`/api/v1/calendar-feeds/personal?guildId=${encodeURIComponent(guildId)}`, {
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  /** P04: make a new personal calendar link; any older link stops working. */
+  async createCalendarLink(guildId: string, discordUserId: string): Promise<{ url: string; webcalUrl: string }> {
+    return this.request("/api/v1/calendar-feeds/personal", {
+      method: "POST",
+      body: { guildId },
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  async revokeCalendarLink(guildId: string, discordUserId: string): Promise<{ revoked: boolean }> {
+    return this.request(`/api/v1/calendar-feeds/personal?guildId=${encodeURIComponent(guildId)}`, {
+      method: "DELETE",
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
   /** P03: store a previewed event; nothing is created until confirmed. */
   async createDraft(body: { actorDiscordId: string; event: Record<string, unknown> }): Promise<{
     id: string;
