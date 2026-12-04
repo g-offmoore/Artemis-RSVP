@@ -16,6 +16,7 @@ import { DiscordEventPostService } from "./discord-event-post.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
 import { EventsService } from "./events.service.js";
 import { EventCopiesService } from "./event-copies.service.js";
+import { ScheduledPublishService } from "./scheduled-publish.service.js";
 import { MessageJobsService } from "./message-jobs.service.js";
 
 @Controller("api/v1/events")
@@ -27,7 +28,19 @@ export class EventsController {
     private readonly messageJobs: MessageJobsService,
     private readonly discordRole: DiscordRoleService,
     private readonly copies: EventCopiesService,
+    private readonly scheduledPublish: ScheduledPublishService,
   ) {}
+
+  // Q08: publish this draft at a set time.
+  @Post(":id/publish-schedule")
+  schedulePublish(@Param("id") id: string, @Body() body: unknown) {
+    return this.scheduledPublish.schedule(id, body);
+  }
+
+  @Delete(":id/publish-schedule")
+  unschedulePublish(@Param("id") id: string, @Body() body: { actorDiscordId?: string } = {}) {
+    return this.scheduledPublish.unschedule(id, requireActor(body.actorDiscordId));
+  }
 
   // P05: a draft copy with new timing. People, history and Discord ids stay behind.
   @Post(":id/duplicate")
