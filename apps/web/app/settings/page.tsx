@@ -1,6 +1,7 @@
 import Link from "next/link";
-import { artemisApi, GuildSettings } from "../../src/lib/artemis-api";
+import { artemisApi, GuildSettings, WeeklyDigestSummary } from "../../src/lib/artemis-api";
 import { SettingsForm } from "./settings-form";
+import { WeeklyDigests } from "./weekly-digests";
 import { activeGuildRoles, requireSession } from "../../src/lib/auth";
 
 export default async function SettingsPage() {
@@ -11,6 +12,9 @@ export default async function SettingsPage() {
     `/api/v1/guild-settings?guildId=${guildId}`,
     { guildId },
   ).catch(() => null);
+  const digests = await artemisApi<WeeklyDigestSummary[]>(`/api/v1/weekly-digests?guildId=${guildId}`, {
+    guildId,
+  }).catch(() => [] as WeeklyDigestSummary[]);
 
   const hasAdminRoles = (settings?.adminRoleIds?.length ?? 0) > 0;
   const canEdit =
@@ -41,6 +45,7 @@ export default async function SettingsPage() {
         </section>
       )}
       <SettingsForm settings={settings} canEdit={canEdit} currentUserId={session.discordUserId} guildId={guildId} />
+      <WeeklyDigests guildId={guildId} digests={digests} canEdit={canEdit} />
     </>
   );
 }

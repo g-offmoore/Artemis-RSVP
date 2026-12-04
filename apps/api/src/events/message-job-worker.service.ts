@@ -20,6 +20,9 @@ import { MessageJobsService, SkipDeliveryError, type ClaimedJob } from "./messag
 import { EventsService } from "./events.service.js";
 import { EventSeriesService } from "./event-series.service.js";
 import { DiscordRoleService } from "./discord-role.service.js";
+import { WeeklyDigestService } from "./weekly-digest.service.js";
+import { ScheduledPublishService } from "./scheduled-publish.service.js";
+import { NativeEventsService } from "./native-events.service.js";
 
 const JOB_NAME = "artemis.message-job-poll";
 
@@ -34,6 +37,9 @@ export class MessageJobWorkerService implements OnModuleInit {
     private readonly events: EventsService,
     private readonly series: EventSeriesService,
     private readonly discordRole: DiscordRoleService,
+    private readonly digests: WeeklyDigestService,
+    private readonly scheduledPublish: ScheduledPublishService,
+    private readonly nativeEvents: NativeEventsService,
   ) {}
 
   async onModuleInit() {
@@ -104,6 +110,34 @@ export class MessageJobWorkerService implements OnModuleInit {
     await this.discordRole.retryFailedRolesAndThreads().catch((err) => {
       this.logger.warn({ err }, "Failed during auto-retry of event roles/threads");
     });
+
+    // Q08: publish drafts whose scheduled time has come.
+    await this.scheduledPublish.tick().then(
+      ({ published, failed: publishFailed }) => {
+        if (published > 0 || publishFailed > 0) {
+          this.logger.log(`Scheduled publish: published=${published} failed=${publishFailed}`);
+        }
+      },
+      (err) => this.logger.warn({ err }, "Failed during scheduled publish"),
+    );
+
+    // Q04: keep Discord scheduled events in line with Artemis events.
+    await this.nativeEvents.tick().then(
+      ({ synced, failed: syncFailed }) => {
+        if (synced > 0 || syncFailed > 0) {
+          this.logger.log(`Discord events: synced=${synced} failed=${syncFailed}`);
+        }
+      },
+      (err) => this.logger.warn({ err }, "Failed during Discord event sync"),
+    );
+
+    // P07: keep pinned weekly digests current (debounced edits, hourly repair).
+    await this.digests.tick().then(
+      ({ edited, failed: digestFailed }) => {
+        if (edited > 0 || digestFailed > 0) this.logger.log(`Weekly digests: edited=${edited} failed=${digestFailed}`);
+      },
+      (err) => this.logger.warn({ err }, "Failed to update weekly digests"),
+    );
 
     // P06: failed rows of live events get another round every few hours.
     await this.discordRole.requeueFailedMemberships().catch((err) => {

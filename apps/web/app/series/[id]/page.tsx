@@ -8,6 +8,7 @@ import {
 import { requireSession } from "../../../src/lib/auth";
 import { GenerateOccurrencesForm } from "./generate-form";
 import { SeriesSignupOptionsPanel } from "./signup-options-panel";
+import { ExportLinks } from "../../export-links";
 
 const WEEKDAY_LABELS: Record<string, string> = {
   MON: "Monday",
@@ -109,6 +110,7 @@ export default async function SeriesDetailPage({
       {series.eventType && (
         <SeriesSignupOptionsPanel seriesId={series.id} current={series.eventType} />
       )}
+      <ExportLinks scope="seriesId" id={series.id} />
 
       <h2>Upcoming Events in This Series</h2>
       {upcomingEvents.length === 0 ? (

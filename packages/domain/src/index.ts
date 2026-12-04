@@ -1015,6 +1015,7 @@ export const guildSettingsUpdateSchema = z.object({
   heroicRoleIds: z.array(z.string().min(1)).optional(),
   temporaryRoleCleanupDays: z.number().int().min(1).max(90).optional(),
   attendeeDmsEnabled: z.boolean().optional(),
+  nativeEventsEnabled: z.boolean().optional(),
 });
 export type GuildSettingsUpdate = z.infer<typeof guildSettingsUpdateSchema>;
 
@@ -1322,3 +1323,7 @@ import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./att
 export * from "./natural-time.js";
 export * from "./calendar.js";
 export * from "./event-kinds.js";
+export * from "./csv.js";
+export * from "./weekly-digest.js";
+export * from "./native-event.js";
+export * from "./discord-permissions.js";
