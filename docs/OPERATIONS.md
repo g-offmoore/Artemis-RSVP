@@ -161,9 +161,18 @@ Supported IANA timezone values for US stores:
 
 ### Creating an Event (Discord slash command)
 
+Give the time one of two ways, not both:
+
 ```text
+/event create  name:D&D Thursday Night  when:thu 6-10pm
 /event create  name:D&D Thursday Night  date:6/18/2026  start_time:6:00 PM  end_time:10:00 PM
 ```
+
+With `when`, Artemis shows a private preview first: the date, start and end in the server's timezone, the length, and the time in your own timezone. Nothing is posted until you press **Create and post**. The preview expires after 15 minutes, only you can confirm it, and pressing it twice creates one event. Examples: `fri 6pm` (4 hours by default), `next saturday 1pm for 4h`, `dec 12 6-10pm`. Artemis refuses times that are ambiguous, already passed, name a different timezone, or fall in a daylight-saving gap or repeat.
+
+The dashboard's create form has the same **Quick time** box. It fills in the date and time fields for you to check before creating.
+
+The command options changed in this release. The bot re-registers its commands when it starts, so restart the bot after deploying.
 
 Optional parameters:
 - `description` — shown in the Discord embed

@@ -69,6 +69,28 @@ export class ArtemisApi {
     });
   }
 
+  /** P03: store a previewed event; nothing is created until confirmed. */
+  async createDraft(body: { actorDiscordId: string; event: Record<string, unknown> }): Promise<{
+    id: string;
+    expiresAt: string;
+  }> {
+    return this.request("/api/v1/event-drafts", { method: "POST", body });
+  }
+
+  async confirmDraft(draftId: string, discordUserId: string): Promise<{ eventId: string; alreadyConfirmed: boolean }> {
+    return this.request(`/api/v1/event-drafts/${encodeURIComponent(draftId)}/confirm`, {
+      method: "POST",
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
+  async discardDraft(draftId: string, discordUserId: string) {
+    return this.request(`/api/v1/event-drafts/${encodeURIComponent(draftId)}`, {
+      method: "DELETE",
+      headers: { "x-artemis-actor-id": discordUserId },
+    });
+  }
+
   /** Canonical publish: creates or updates the public post and stores its ID. */
   async publishEvent(eventId: string, actorDiscordId: string) {
     return this.request(`/api/v1/events/${eventId}/publish`, {

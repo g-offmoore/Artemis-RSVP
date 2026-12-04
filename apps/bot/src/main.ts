@@ -25,7 +25,9 @@ import {
   cancelConfirmButtons,
   cancelConfirmText,
   discordTimestamp,
+  describeEventTime,
   eventPostView,
+  parseNaturalEventTime,
   eventVocabulary as sharedEventVocabulary,
   parseBackupDmCustomId,
   parseEventDateTimeParts,
@@ -158,21 +160,24 @@ function buildCommands() {
         )
         .addStringOption((option) =>
           option
+            .setName("when")
+            .setDescription('When, like "fri 6pm" or "next saturday 1pm for 4h" (shows a preview first)')
+            .setMaxLength(200),
+        )
+        .addStringOption((option) =>
+          option
             .setName("date")
-            .setDescription("Event date, like 2026-06-18 or 6/18/2026")
-            .setRequired(true),
+            .setDescription("Or exact date, like 2026-06-18 or 6/18/2026 (with start_time and end_time)"),
         )
         .addStringOption((option) =>
           option
             .setName("start_time")
-            .setDescription("Start time, like 18:00, 6:00 PM, or 1700")
-            .setRequired(true),
+            .setDescription("Start time, like 18:00, 6:00 PM, or 1700"),
         )
         .addStringOption((option) =>
           option
             .setName("end_time")
-            .setDescription("End time, like 22:00, 10:00 PM, or 2200")
-            .setRequired(true),
+            .setDescription("End time, like 22:00, 10:00 PM, or 2200"),
         )
         .addStringOption((option) =>
           option.setName("description").setDescription("Event description"),
@@ -365,19 +370,36 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
   if (subcommand === "create") {
     const guildId = requireGuildId(interaction);
     const timeZone = await getGuildTimezone(guildId);
+    const when = interaction.options.getString("when");
+    const date = interaction.options.getString("date");
+    const startTime = interaction.options.getString("start_time");
+    const endTime = interaction.options.getString("end_time");
+
+    // P03: exactly one way to give the time.
+    if (when && (date || startTime || endTime)) {
+      await interaction.reply({
+        content: "Use either `when` or `date` + `start_time` + `end_time`, not both.",
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    if (when) {
+      await previewNaturalEvent(interaction, guildId, timeZone, when);
+      return;
+    }
+    if (!date || !startTime || !endTime) {
+      await interaction.reply({
+        content: 'Give `when` (like "fri 6pm"), or all of `date`, `start_time` and `end_time`.',
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+
     let startAt: Date;
     let endAt: Date;
     try {
-      startAt = parseEventDateTimeParts(
-        interaction.options.getString("date", true),
-        interaction.options.getString("start_time", true),
-        timeZone,
-      );
-      endAt = parseEventDateTimeParts(
-        interaction.options.getString("date", true),
-        interaction.options.getString("end_time", true),
-        timeZone,
-      );
+      startAt = parseEventDateTimeParts(date, startTime, timeZone);
+      endAt = parseEventDateTimeParts(date, endTime, timeZone);
       if (endAt <= startAt) {
         endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
       }
@@ -502,6 +524,47 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
 async function handleButton(interaction: Interaction & { customId: string }) {
   if (!interaction.isButton()) return;
   const [action, eventId, category] = interaction.customId.split(":");
+
+  // P03: confirm or discard a natural-language event preview. Only the
+  // person who made the preview can confirm it (checked by the API too).
+  if (action === "draft-confirm" || action === "draft-discard") {
+    await interaction.deferUpdate();
+    const draftId = eventId;
+    try {
+      if (action === "draft-discard") {
+        await api.discardDraft(draftId, interaction.user.id);
+        await interaction.editReply({ content: "Discarded. Nothing was posted.", components: [] });
+        return;
+      }
+      const result = await api.confirmDraft(draftId, interaction.user.id);
+      if (!result.alreadyConfirmed) {
+        try {
+          await api.publishEvent(result.eventId, interaction.user.id);
+        } catch (publishError) {
+          await interaction.editReply({
+            content:
+              `Event created (ID \`${result.eventId}\`), but Artemis could not post it. ` +
+              "Check the bot's permissions in that channel, then use Publish on the event in the dashboard.",
+            components: [],
+          });
+          await sendOpsAlert("Event post failed after confirm", {
+            eventId: result.eventId,
+            error: publishError instanceof Error ? publishError.message : String(publishError),
+          });
+          return;
+        }
+      }
+      await interaction.editReply({
+        content: result.alreadyConfirmed
+          ? `This event was already created. Event ID: \`${result.eventId}\``
+          : `Event created and posted. Event ID: \`${result.eventId}\``,
+        components: [],
+      });
+    } catch (error) {
+      await interaction.editReply({ content: userFacingError(error), components: [] });
+    }
+    return;
+  }
 
   // P01: public "Join" and "My signup" open the personal panel privately.
   // Legacy "My Assignment" buttons on older posts open the same panel, which
@@ -1293,8 +1356,64 @@ function extractMemberRoleIds(member: unknown): string[] {
   return [];
 }
 
+// P03: parse the natural-language time in the server's timezone, store the
+// exact create payload as a draft, and show the organizer a private preview.
+// Nothing is posted until they confirm.
+async function previewNaturalEvent(
+  interaction: ChatInputCommandInteraction,
+  guildId: string,
+  timeZone: string,
+  when: string,
+) {
+  let time: ReturnType<typeof parseNaturalEventTime>;
+  try {
+    time = parseNaturalEventTime({ text: when, now: new Date(), timeZone });
+  } catch (error) {
+    await interaction.reply({
+      content: error instanceof EventDateTimeInputError ? error.message : "Artemis could not read that time.",
+      flags: MessageFlags.Ephemeral,
+    });
+    return;
+  }
+
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const title = interaction.options.getString("name", true);
+  const image = interaction.options.getAttachment("image");
+  const event = {
+    guildId,
+    channelId: interaction.channelId,
+    title,
+    description: interaction.options.getString("description") ?? undefined,
+    imageUrl: image?.url,
+    gameSystem: interaction.options.getString("game") ?? "D&D",
+    startAt: time.startAt.toISOString(),
+    endAt: time.endAt.toISOString(),
+    createdByDiscordId: interaction.user.id,
+  };
+  const draft = await api.createDraft({ actorDiscordId: interaction.user.id, event });
+  await interaction.editReply({
+    content: [
+      "**Preview.** Nothing is posted yet.",
+      `**${title}**`,
+      `When: ${describeEventTime(time)}`,
+      `Your time: ${formatDiscordTimestamp(time.startAt.toISOString(), "F")} (${formatDiscordTimestamp(time.startAt.toISOString(), "R")})`,
+      `Posts in <#${interaction.channelId}>.`,
+      `Artemis read "${time.matchedText}". Confirm ${formatDiscordTimestamp(draft.expiresAt, "R")}, or discard and try again.`,
+    ].join("\n"),
+    components: [
+      new ActionRowBuilder<ButtonBuilder>().addComponents(
+        new ButtonBuilder().setCustomId(`draft-confirm:${draft.id}`).setLabel("Create and post").setStyle(ButtonStyle.Success),
+        new ButtonBuilder().setCustomId(`draft-discard:${draft.id}`).setLabel("Discard").setStyle(ButtonStyle.Secondary),
+      ),
+    ],
+  });
+}
+
 function userFacingError(error: unknown) {
   if (error instanceof ArtemisApiError) {
+    if (error.status === 410 || (error.status === 404 && /preview/i.test(error.responseBody))) {
+      return apiValidationMessage(error.responseBody) ?? "This preview expired. Run /event create again.";
+    }
     if (error.status === 404 && /RSVP not found/i.test(error.responseBody)) {
       return "RSVP first, then add guests.";
     }

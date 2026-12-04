@@ -207,6 +207,22 @@ model GuildSettings {
   updatedAt                DateTime @updatedAt
 }
 
+// P03: a previewed event waiting for its creator to confirm. The id is a
+// random capability token; confirming is bound to the same Discord user,
+// expires, and can happen once (eventId records the result).
+model EventDraft {
+  id             String    @id
+  guildId        String
+  actorDiscordId String
+  payload        Json
+  expiresAt      DateTime
+  consumedAt     DateTime?
+  eventId        String?
+  createdAt      DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
 // P02: a member's server-wide choice about optional Artemis DMs (signup
 // confirmations and reminders). Committed status changes such as table
 // assignments are not optional and ignore this.

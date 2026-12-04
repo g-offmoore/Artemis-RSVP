@@ -4,7 +4,9 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   EventDateTimeInputError,
+  describeEventTime,
   parseEventDateTimeParts,
+  parseNaturalEventTime,
 } from "@artemis/domain";
 import { artemisApi } from "../src/lib/artemis-api";
 import { requireSession } from "../src/lib/auth";
@@ -888,4 +890,28 @@ function parseReminderHours(raw: string): number[] | string {
     minutes.push(Math.round(hours * 60));
   }
   return minutes;
+}
+
+// P03: read a natural-language time ("fri 6pm", "next saturday 1pm for 4h")
+// in the event's timezone and return the exact date and times so the form
+// can be filled in and reviewed before anything is created.
+export type TimePreview =
+  | { ok: true; date: string; startTime: string; endTime: string; description: string }
+  | { ok: false; message: string };
+
+export async function previewEventTimeAction(text: string, timeZone: string): Promise<TimePreview> {
+  await requireSession();
+  try {
+    const time = parseNaturalEventTime({
+      text,
+      now: new Date(),
+      timeZone: timeZone || defaultEventTimeZone,
+    });
+    return { ok: true, ...time.local, description: describeEventTime(time) };
+  } catch (error) {
+    return {
+      ok: false,
+      message: error instanceof EventDateTimeInputError ? error.message : "Artemis could not read that time.",
+    };
+  }
 }
