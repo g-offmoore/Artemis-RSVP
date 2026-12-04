@@ -23,6 +23,7 @@ export default async function RootLayout({
     { href: "/templates", label: "Templates" },
     { href: "/ambassadors", label: "Ambassadors" },
     { href: "/discord-sync", label: "Discord Sync" },
+    { href: "/setup", label: "Setup" },
     { href: "/settings", label: "Settings" },
   ];
 
