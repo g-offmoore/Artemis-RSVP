@@ -510,7 +510,14 @@ export class DiscordRoleService {
     const [event, role, memberships] = await Promise.all([
       this.prisma.client.event.findUnique({
         where: { id: eventId },
-        select: { messageId: true, channelId: true, discordThreadId: true, threadRetryCount: true },
+        select: {
+          guildId: true,
+          messageId: true,
+          channelId: true,
+          discordThreadId: true,
+          threadRetryCount: true,
+          nativeEventMirror: { select: { remoteId: true, remoteStatus: true, lastError: true, lastSyncedAt: true } },
+        },
       }),
       this.prisma.client.eventRole.findUnique({
         where: { eventId_roleType: { eventId, roleType: "PLAYER" } },
@@ -521,7 +528,15 @@ export class DiscordRoleService {
       }),
     ]);
     const count = (status: string) => memberships.filter((m) => m.status === status).length;
+    // Q04: the Discord scheduled event mirror, when the server has it on.
+    const settings = event
+      ? await this.prisma.client.guildSettings.findUnique({
+          where: { guildId: event.guildId },
+          select: { nativeEventsEnabled: true },
+        })
+      : null;
     return {
+      nativeEvent: settings?.nativeEventsEnabled ? (event?.nativeEventMirror ?? { remoteId: null, remoteStatus: null, lastError: null, lastSyncedAt: null }) : null,
       post: { channelId: event?.channelId ?? null, messageId: event?.messageId ?? null },
       thread: { discordThreadId: event?.discordThreadId ?? null, retryCount: event?.threadRetryCount ?? 0 },
       role: role

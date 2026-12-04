@@ -12,6 +12,12 @@ import {
 const initialState: ActionState = { ok: false, message: "" };
 
 export type DiscordStatus = {
+  nativeEvent?: {
+    remoteId: string | null;
+    remoteStatus: string | null;
+    lastError: string | null;
+    lastSyncedAt: string | null;
+  } | null;
   post: { channelId: string | null; messageId: string | null };
   thread: { discordThreadId: string | null; retryCount: number };
   role: {
@@ -51,6 +57,25 @@ function roleSummary(role: DiscordStatus["role"]): string {
   return "Created";
 }
 
+function nativeSummary(n: NonNullable<DiscordStatus["nativeEvent"]>): string {
+  if (n.lastError) return `Not in sync: ${n.lastError}`;
+  if (!n.remoteId) return "Not listed yet (listed once posted and within 30 days)";
+  switch (n.remoteStatus) {
+    case "SCHEDULED":
+      return "Listed";
+    case "ACTIVE":
+      return "Listed, happening now";
+    case "COMPLETED":
+      return "Ended";
+    case "CANCELED":
+      return "Cancelled in Discord too";
+    case "DELETED":
+      return "Removed from Discord";
+    default:
+      return "Listed";
+  }
+}
+
 // Staff view of what Artemis believes exists in Discord for this event, with
 // repair actions. Errors are shown as stored (sanitized by the API) so staff
 // can tell a missing permission from a deleted object.
@@ -86,6 +111,12 @@ export function DiscordSyncPanel({
             <th scope="row">Event post</th>
             <td>{status.post.messageId ? "Posted" : "Not posted yet"}</td>
           </tr>
+          {status.nativeEvent ? (
+            <tr>
+              <th scope="row">Discord Events tab</th>
+              <td>{nativeSummary(status.nativeEvent)}</td>
+            </tr>
+          ) : null}
           <tr>
             <th scope="row">Player role</th>
             <td>{roleSummary(status.role)}</td>

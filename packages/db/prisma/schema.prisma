@@ -203,6 +203,8 @@ model GuildSettings {
   // P02: confirmation DMs and attendee reminders. Off until staff turn it on,
   // so existing servers do not start receiving DMs on deploy.
   attendeeDmsEnabled       Boolean  @default(false)
+  // Q04: mirror published events as Discord scheduled events. Off by default.
+  nativeEventsEnabled      Boolean  @default(false)
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 }
@@ -314,44 +316,44 @@ model EventType {
 // concurrency-safe generation, automatic publication, and post-event next-RSVP
 // prompts.
 model EventSeries {
-  id                     String    @id @default(cuid())
-  guildId                String
-  eventTypeId            String
-  eventType              EventType @relation(fields: [eventTypeId], references: [id])
-  name                   String
-  defaultChannelId       String
+  id                             String                    @id @default(cuid())
+  guildId                        String
+  eventTypeId                    String
+  eventType                      EventType                 @relation(fields: [eventTypeId], references: [id])
+  name                           String
+  defaultChannelId               String
   // recurrenceRule stores a simple weekly schedule: "WEEKLY:MON", "WEEKLY:FRI", or
   // "WEEKLY:FRI:2" for biweekly. Only WEEKLY is supported in v1.
-  recurrenceRule         String
+  recurrenceRule                 String
   // Anchor date for interval parity (biweekly = every other week from this date).
   // Set once when the first occurrence is generated and never re-derived from
   // child events afterward, so deleting/rescheduling an occurrence can't shift
   // the cadence of the rest of the series.
-  recurrenceAnchorAt     DateTime?
-  signupOpenHoursBefore  Int       @default(168)
-  signupCloseHoursBefore Int       @default(1)
-  defaultRoleCleanupDays Int       @default(7)
+  recurrenceAnchorAt             DateTime?
+  signupOpenHoursBefore          Int                       @default(168)
+  signupCloseHoursBefore         Int                       @default(1)
+  defaultRoleCleanupDays         Int                       @default(7)
   // Template fields used when generating occurrences
-  defaultTitle           String    @default("")
-  defaultGameSystem      String    @default("D&D")
-  defaultDescription     String?
-  defaultImageUrl        String?
-  defaultStartHour       Int       @default(18)
-  defaultStartMinute     Int       @default(0)
-  defaultDurationMinutes       Int       @default(240)
+  defaultTitle                   String                    @default("")
+  defaultGameSystem              String                    @default("D&D")
+  defaultDescription             String?
+  defaultImageUrl                String?
+  defaultStartHour               Int                       @default(18)
+  defaultStartMinute             Int                       @default(0)
+  defaultDurationMinutes         Int                       @default(240)
   // K01: copied to each occurrence's capacity.
-  defaultCapacity              Int?
+  defaultCapacity                Int?
   // Configurable shortage-alert offset. When set, the PREFLIGHT organizer DM fires
   // this many hours before event start instead of the system default (24h).
-  shortageAlertHoursBefore     Int?
+  shortageAlertHoursBefore       Int?
   // P02 attendee reminder policy, copied into each generated occurrence.
-  attendeeReminderOffsetsMinutes Int[]   @default([1440])
+  attendeeReminderOffsetsMinutes Int[]                     @default([1440])
   attendeeReminderText           String?
-  createdByDiscordId           String
-  events                       Event[]
-  generationRequests           SeriesGenerationRequest[]
-  createdAt              DateTime  @default(now())
-  updatedAt              DateTime  @updatedAt
+  createdByDiscordId             String
+  events                         Event[]
+  generationRequests             SeriesGenerationRequest[]
+  createdAt                      DateTime                  @default(now())
+  updatedAt                      DateTime                  @updatedAt
 
   @@index([guildId, eventTypeId])
 }
@@ -374,100 +376,108 @@ model SeriesGenerationRequest {
 }
 
 model Event {
-  id                          String               @id @default(cuid())
-  guildId                     String
-  eventTypeId                 String
-  eventType                   EventType            @relation(fields: [eventTypeId], references: [id])
-  seriesId                    String?
-  series                      EventSeries?         @relation(fields: [seriesId], references: [id])
+  id                             String                   @id @default(cuid())
+  guildId                        String
+  eventTypeId                    String
+  eventType                      EventType                @relation(fields: [eventTypeId], references: [id])
+  seriesId                       String?
+  series                         EventSeries?             @relation(fields: [seriesId], references: [id])
   // Stable original slot of a generated series occurrence: local date
   // "YYYY-MM-DD" in the series timezone. Never changes on reschedule/cancel,
   // so cancelled slots stay as tombstones. Null for one-off events.
-  occurrenceKey               String?
-  title                       String
-  description                 String?
-  imageUrl                    String?
-  gameSystem                  String
-  status                      EventStatus          @default(SCHEDULED)
-  channelId                   String
-  messageId                   String?
-  startAt                     DateTime
-  endAt                       DateTime
-  signupOpensAt               DateTime?
-  signupClosesAt              DateTime?
-  roleCleanupAt               DateTime?
-  discordThreadId             String?
-  threadRetryCount            Int                  @default(0)
+  occurrenceKey                  String?
+  title                          String
+  description                    String?
+  imageUrl                       String?
+  gameSystem                     String
+  status                         EventStatus              @default(SCHEDULED)
+  channelId                      String
+  messageId                      String?
+  startAt                        DateTime
+  endAt                          DateTime
+  signupOpensAt                  DateTime?
+  signupClosesAt                 DateTime?
+  roleCleanupAt                  DateTime?
+  discordThreadId                String?
+  threadRetryCount               Int                      @default(0)
   // Short publish lease (F04): serializes Discord post creation so concurrent
   // publishes cannot each create a public message.
-  publishLockUntil            DateTime?
+  publishLockUntil               DateTime?
   // P04: calendar feed revision. Incremented when anything shown in a
   // calendar entry changes (title, description, time, cancellation).
-  calendarSequence            Int                  @default(0)
+  calendarSequence               Int                      @default(0)
   // K01: signup limit for events without table seating. Null = no limit.
-  capacity                    Int?
-  feedbackWindowHours         Int                  @default(72)
-  assignmentNotifiedAt        DateTime?
-  lockedAt                    DateTime?
+  capacity                       Int?
+  // Q08: when a draft is published on its own. Cleared once the post is up
+  // (or the schedule is cancelled). Failures push it later with backoff.
+  publishAt                      DateTime?
+  publishScheduledBy             String?
+  publishAttempts                Int                      @default(0)
+  publishLastError               String?
+  feedbackWindowHours            Int                      @default(72)
+  assignmentNotifiedAt           DateTime?
+  lockedAt                       DateTime?
   // Assignment lock override: T-{N} minutes before startAt. Null = canonical
   // default (60, see computeAssignmentLockScheduledFor in @artemis/domain).
-  assignmentLockOffsetMinutes Int?
-  assignmentLockedAt          DateTime?
+  assignmentLockOffsetMinutes    Int?
+  assignmentLockedAt             DateTime?
   // Backup DM policy
-  backupPullMode              BackupPullMode       @default(CONSENT_REQUIRED)
-  backupPullDeadline          DateTime?
+  backupPullMode                 BackupPullMode           @default(CONSENT_REQUIRED)
+  backupPullDeadline             DateTime?
   // Per-event override for the PREFLIGHT organizer-alert timing. When null the
   // series value is used, then the system default of 24h.
-  shortageAlertHoursBefore    Int?
+  shortageAlertHoursBefore       Int?
   // P02 attendee reminders: minutes before start (at most 3; empty = none)
   // and optional organizer text added to each reminder.
-  attendeeReminderOffsetsMinutes Int[]           @default([1440])
-  attendeeReminderText        String?
-  createdByDiscordId          String
-  tables                      EventTable[]
-  rsvps                       RSVP[]
-  participants                EventParticipant[]
-  assignments                 Assignment[]
-  attendanceRecords           AttendanceRecord[]
-  feedbackRequests            FeedbackRequest[]
-  roles                       EventRole[]
-  auditLogs                   AuditLog[]
-  messageJobs                 EventMessageJob[]
-  eligibilityRules            EventEligibilityRule[]
-  seatingGroups               EventSeatingGroup[]
-  discordMemberships          EventDiscordMembership[]
-  signupPreferences           EventSignupPreference[]
-  createdAt                   DateTime             @default(now())
-  updatedAt                   DateTime             @updatedAt
+  attendeeReminderOffsetsMinutes Int[]                    @default([1440])
+  attendeeReminderText           String?
+  createdByDiscordId             String
+  tables                         EventTable[]
+  rsvps                          RSVP[]
+  participants                   EventParticipant[]
+  assignments                    Assignment[]
+  attendanceRecords              AttendanceRecord[]
+  feedbackRequests               FeedbackRequest[]
+  roles                          EventRole[]
+  auditLogs                      AuditLog[]
+  messageJobs                    EventMessageJob[]
+  eligibilityRules               EventEligibilityRule[]
+  seatingGroups                  EventSeatingGroup[]
+  discordMemberships             EventDiscordMembership[]
+  signupPreferences              EventSignupPreference[]
+  createdAt                      DateTime                 @default(now())
+  updatedAt                      DateTime                 @updatedAt
+  nativeEventMirror              NativeEventMirror?
 
   @@unique([seriesId, occurrenceKey])
   @@index([guildId, startAt])
   @@index([status, startAt])
+  @@index([publishAt])
 }
 
 // TODO(product-feedback): Store configured per-system GM capacity defaults and
 // allow authorized per-occurrence overrides for the chosen system/category/table.
 model AmbassadorProfile {
-  id                   String            @id @default(cuid())
-  guildId              String
-  discordUserId        String
-  displayName          String
-  supportedEventKeys   String[]          @default(["dnd_session_night"])
-  supportedGameSystems String[]          @default(["D&D"])
-  defaultSoftCap       Int               @default(6)
-  defaultHardCap       Int               @default(7)
-  defaultTableType     PlayerCategory    @default(MIXED)
-  tags                 String[]          @default([])
-  active               Boolean           @default(true)
-  notes                String?
+  id                        String            @id @default(cuid())
+  guildId                   String
+  discordUserId             String
+  displayName               String
+  supportedEventKeys        String[]          @default(["dnd_session_night"])
+  supportedGameSystems      String[]          @default(["D&D"])
+  defaultSoftCap            Int               @default(6)
+  defaultHardCap            Int               @default(7)
+  defaultTableType          PlayerCategory    @default(MIXED)
+  tags                      String[]          @default([])
+  active                    Boolean           @default(true)
+  notes                     String?
   // Burnout / fairness tracking
-  lastDmDate           DateTime?
-  dmCountLast30Days    Int               @default(0)
-  backupPullCountLast90Days Int          @default(0)
-  tables               EventTable[]
-  feedbackRequests     FeedbackRequest[]
-  createdAt            DateTime          @default(now())
-  updatedAt            DateTime          @updatedAt
+  lastDmDate                DateTime?
+  dmCountLast30Days         Int               @default(0)
+  backupPullCountLast90Days Int               @default(0)
+  tables                    EventTable[]
+  feedbackRequests          FeedbackRequest[]
+  createdAt                 DateTime          @default(now())
+  updatedAt                 DateTime          @updatedAt
 
   @@unique([guildId, discordUserId])
   @@index([guildId, active])
@@ -497,16 +507,16 @@ model PlayerProfile {
 // Players who RSVPed with a campaignId get seat priority for the next
 // session running that same campaign (assignment algorithm continuity weight).
 model Campaign {
-  id               String       @id @default(cuid())
-  guildId          String
-  title            String
-  description      String?
-  status           String       @default("ACTIVE")
-  dmDiscordUserId  String?
-  tables           EventTable[]
-  rsvps            RSVP[]
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
+  id              String       @id @default(cuid())
+  guildId         String
+  title           String
+  description     String?
+  status          String       @default("ACTIVE")
+  dmDiscordUserId String?
+  tables          EventTable[]
+  rsvps           RSVP[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
 
   @@index([guildId, status])
 }
@@ -546,7 +556,7 @@ model RSVP {
   campaignId           String?
   campaign             Campaign?          @relation(fields: [campaignId], references: [id])
   selectedCategory     PlayerCategory     @default(NORMAL)
-  signupRole           SignupRole          @default(PLAYER)
+  signupRole           SignupRole         @default(PLAYER)
   status               RSVPStatus         @default(GOING)
   // Incremented when a cancelled signup becomes active again; identifies the
   // signup a confirmation DM belongs to.
@@ -666,26 +676,26 @@ model FeedbackRequest {
 }
 
 model EventRole {
-  id            String        @id @default(cuid())
-  eventId       String
-  event         Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
-  discordRoleId String?       // null = pending creation or failed; set once Discord confirms
-  roleType      EventRoleType
-  name          String
-  createdAt     DateTime      @default(now())
-  expiresAt     DateTime
-  deletedAt     DateTime?
-  failedAt      DateTime?     // set when Discord role creation failed
-  lastError     String?       // last Discord API error message
-  retryCount    Int           @default(0)   // auto-retry attempts made so far
+  id                   String        @id @default(cuid())
+  eventId              String
+  event                Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  discordRoleId        String? // null = pending creation or failed; set once Discord confirms
+  roleType             EventRoleType
+  name                 String
+  createdAt            DateTime      @default(now())
+  expiresAt            DateTime
+  deletedAt            DateTime?
+  failedAt             DateTime? // set when Discord role creation failed
+  lastError            String? // last Discord API error message
+  retryCount           Int           @default(0) // auto-retry attempts made so far
   // Cleanup (F04): deletedAt is set only after Discord confirms the DELETE (or
   // reports the role already gone). Failed deletes record the error and wait
   // until cleanupNextAttemptAt before trying again.
-  cleanupAttempts      Int       @default(0)
+  cleanupAttempts      Int           @default(0)
   cleanupNextAttemptAt DateTime?
 
   @@unique([eventId, roleType])
-  @@unique([discordRoleId])   // NULL values are not constrained (PostgreSQL semantics)
+  @@unique([discordRoleId]) // NULL values are not constrained (PostgreSQL semantics)
 }
 
 enum DiscordSyncStatus {
@@ -723,29 +733,29 @@ model EventDiscordMembership {
 // Created on event create/update; updated (not duplicated) on reschedule.
 // Delivery is durable at-least-once with logical dedupe on deliveryKey (F02).
 model EventMessageJob {
-  id             String           @id @default(cuid())
-  eventId        String
-  event          Event            @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  id              String            @id @default(cuid())
+  eventId         String
+  event           Event             @relation(fields: [eventId], references: [id], onDelete: Cascade)
   // Logical delivery identity. Legacy rows use "eventId:messageType:targetId";
   // committed-revision deliveries embed their revision (see @artemis/domain).
-  deliveryKey    String           @unique
-  messageType    EventMessageType
-  targetType     MessageTargetType
-  targetId       String
-  scheduledFor   DateTime
-  status         MessageJobStatus @default(PENDING)
-  attempts       Int              @default(0)
-  maxAttempts    Int              @default(5)
+  deliveryKey     String            @unique
+  messageType     EventMessageType
+  targetType      MessageTargetType
+  targetId        String
+  scheduledFor    DateTime
+  status          MessageJobStatus  @default(PENDING)
+  attempts        Int               @default(0)
+  maxAttempts     Int               @default(5)
   // When set, the job is not due before this time (retry backoff / 429).
-  nextAttemptAt  DateTime?
-  leaseOwner     String?
-  leaseExpiresAt DateTime?
+  nextAttemptAt   DateTime?
+  leaseOwner      String?
+  leaseExpiresAt  DateTime?
   remoteMessageId String?
-  sentAt         DateTime?
-  failedAt       DateTime?
-  lastError      String?
-  createdAt      DateTime         @default(now())
-  updatedAt      DateTime         @updatedAt
+  sentAt          DateTime?
+  failedAt        DateTime?
+  lastError       String?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   @@index([eventId, messageType, targetId])
   @@index([eventId, status])
@@ -842,7 +852,6 @@ model AuditLog {
   @@index([eventId, createdAt])
 }
 
-
 // P05: a reusable event setup. Holds configuration only: never people,
 // signups, or Discord message/thread/role ids. `eventType` is a snapshot of
 // signup settings and `eligibilityRules` of role gates; both are parsed with
@@ -888,6 +897,28 @@ model EventCopyRequest {
 // every tick and edits only when the content changed (at most every couple
 // of minutes), and checks it hourly so a deleted message or a missing pin
 // is repaired.
+// Q04: one Discord scheduled event mirroring an Artemis event. Artemis stays
+// the source of truth; "Interested" in Discord is not a signup. syncedHash is
+// the desired state last applied, so repeated syncs change nothing.
+model NativeEventMirror {
+  id            String    @id @default(cuid())
+  eventId       String    @unique
+  event         Event     @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  guildId       String
+  remoteId      String?
+  // SCHEDULED, ACTIVE, COMPLETED, CANCELED or DELETED, as last set by Artemis.
+  remoteStatus  String?
+  syncedHash    String?
+  lastSyncedAt  DateTime?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lastError     String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([guildId])
+}
+
 model WeeklyDigest {
   id                 String    @id @default(cuid())
   guildId            String
