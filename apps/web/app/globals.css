@@ -1586,6 +1586,84 @@ legend {
   font-variant-numeric: tabular-nums;
 }
 
+/* First run: no rail, one column, three steps. */
+.content.bare {
+  margin: 0 auto;
+  max-width: 44rem;
+}
+
+.welcome-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin-bottom: 2.5rem;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+
+.welcome-hero h1 {
+  font-size: clamp(1.75rem, 4vw, 2.375rem);
+  line-height: 1.15;
+}
+
+.welcome-hero p {
+  margin: 0.75rem 0 1.5rem;
+  color: var(--ink-2);
+  font-size: var(--text-lg);
+  max-width: 38rem;
+}
+
+.welcome-steps {
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.welcome-steps > li {
+  display: grid;
+  grid-template-columns: 2rem 1fr;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.welcome-steps > li + li {
+  border-top: 1px dashed var(--line);
+}
+
+.welcome-steps h2 {
+  margin: 0.125rem 0 0.25rem;
+  font-size: var(--text-lg);
+}
+
+.welcome-steps p {
+  margin: 0 0 0.875rem;
+  color: var(--ink-2);
+}
+
+.step-no {
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.welcome-steps > li:first-child .step-no {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--bg);
+}
+
+.welcome-foot {
+  margin-top: 1.5rem;
+}
+
 .more-options {
   border: 1px solid var(--line);
   border-radius: var(--radius);

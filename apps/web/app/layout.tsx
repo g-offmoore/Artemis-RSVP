@@ -1,7 +1,7 @@
 import "./globals.css";
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
-import { requireSession } from "../src/lib/auth";
+import { readSession } from "../src/lib/auth";
 import { GuildSwitcher } from "./guild-switcher";
 import { ArtemisMark } from "./ui/artemis-mark";
 import { MobileMenu, Nav } from "./ui/nav";
@@ -24,7 +24,21 @@ export default async function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const session = await requireSession();
+  // Pages that need a session still call requireSession() and redirect to
+  // sign-in. Without one (the welcome page), the frame has no rail.
+  const session = await readSession();
+  if (!session) {
+    return (
+      <html lang="en" suppressHydrationWarning>
+        <head>
+          <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+        </head>
+        <body>
+          <main className="content bare">{children}</main>
+        </body>
+      </html>
+    );
+  }
   const switcher = (inputId: string) => (
     <GuildSwitcher guilds={session.guilds} activeGuildId={session.activeGuildId} inputId={inputId} />
   );
