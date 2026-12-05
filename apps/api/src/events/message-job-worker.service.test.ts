@@ -21,6 +21,7 @@ function makeService(event: Record<string, unknown>) {
     {} as never, // WeeklyDigestService — unused by PREFLIGHT
     {} as never, // ScheduledPublishService — unused by PREFLIGHT
     {} as never, // NativeEventsService — unused by PREFLIGHT
+    {} as never, // WaitlistOffersService — unused by PREFLIGHT
   );
   return service;
 }

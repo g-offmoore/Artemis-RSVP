@@ -13,6 +13,8 @@ import { ExportsController } from "./exports.controller.js";
 import { ExportsService } from "./exports.service.js";
 import { ScheduledPublishService } from "./scheduled-publish.service.js";
 import { NativeEventsService } from "./native-events.service.js";
+import { WaitlistOffersService } from "./waitlist-offers.service.js";
+import { WaitlistOffersController } from "./waitlist-offers.controller.js";
 import { WeeklyDigestService } from "./weekly-digest.service.js";
 import { WeeklyDigestsController } from "./weekly-digests.controller.js";
 import { EventSeriesController } from "./event-series.controller.js";
@@ -24,7 +26,7 @@ import { MessageJobWorkerService } from "./message-job-worker.service.js";
 
 @Module({
   imports: [PrismaModule, MetricsModule, AlertModule, JobsModule],
-  controllers: [EventsController, EventSeriesController, EventDraftsController, EventTemplatesController, WeeklyDigestsController, ExportsController],
+  controllers: [EventsController, EventSeriesController, EventDraftsController, EventTemplatesController, WeeklyDigestsController, ExportsController, WaitlistOffersController],
   providers: [
     EventsService,
     DiscordEventPostService,
@@ -37,6 +39,7 @@ import { MessageJobWorkerService } from "./message-job-worker.service.js";
     ExportsService,
     ScheduledPublishService,
     NativeEventsService,
+    WaitlistOffersService,
     WeeklyDigestService,
   ],
   exports: [EventsService, DiscordEventPostService, DiscordRoleService, MessageJobsService, EventSeriesService],

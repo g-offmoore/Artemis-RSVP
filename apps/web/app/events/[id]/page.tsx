@@ -13,6 +13,7 @@ import { DiscordStatus, DiscordSyncPanel } from "./discord-sync-panel";
 import { EditEventForm } from "./edit-event-form";
 import { EventCopyPanel } from "./event-copy-panel";
 import { PublishSchedulePanel } from "./publish-schedule-panel";
+import { WaitlistOffersPanel, type WaitlistOfferRow } from "./waitlist-offers-panel";
 import { ExportLinks } from "../../export-links";
 import { EligibilityRulesPanel } from "./eligibility-rules-panel";
 import { EventManagement } from "./event-management";
@@ -45,7 +46,7 @@ export default async function EventPage({
   const { id } = await params;
   const session = await requireSession();
   const guildId = session.activeGuildId;
-  const [event, settings, messageJobs, backupDmCandidates, preferences, discordStatus] = await Promise.all([
+  const [event, settings, messageJobs, backupDmCandidates, preferences, discordStatus, waitlistOffers] = await Promise.all([
     artemisApi<EventDetail>(`/api/v1/events/${id}`, { guildId }),
     artemisApi<GuildSettings>(
       `/api/v1/guild-settings?guildId=${guildId}`,
@@ -70,6 +71,7 @@ export default async function EventPage({
     // Staff/admin-only: player-with-player and player-with-DM preferences (rules.md §7.5).
     artemisApi<SignupPreference[]>(`/api/v1/events/${id}/preferences`, { guildId }).catch(() => []),
     artemisApi<DiscordStatus>(`/api/v1/events/${id}/discord/status`, { guildId }).catch(() => null),
+    artemisApi<WaitlistOfferRow[]>(`/api/v1/events/${id}/waitlist-offers`, { guildId }).catch(() => [] as WaitlistOfferRow[]),
   ]);
   const eventTimeZone =
     settings?.defaultTimezone ??
@@ -244,6 +246,10 @@ export default async function EventPage({
       />
 
       <ExportLinks scope="eventId" id={event.id} />
+
+      {event.assignmentLockedAt || waitlistOffers.length > 0 ? (
+        <WaitlistOffersPanel offers={waitlistOffers} timeZone={eventTimeZone} />
+      ) : null}
 
       <h2>Tables</h2>
       <table className="table">

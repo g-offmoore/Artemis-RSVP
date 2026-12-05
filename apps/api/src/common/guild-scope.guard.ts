@@ -215,6 +215,21 @@ export class WeeklyDigestGuildScopeGuard extends ResourceGuildScopeGuard {
  * query param (e.g. GuildSettings' GET ?guildId= / PATCH :guildId).
  */
 @Injectable()
+export class WaitlistOfferGuildScopeGuard extends ResourceGuildScopeGuard {
+  constructor(reflector: Reflector, prisma: PrismaService) {
+    super(reflector, prisma, "Waitlist offer");
+  }
+
+  protected async loadResourceGuildId(id: string): Promise<string | null> {
+    const offer = await this.prisma.client.waitlistOffer.findUnique({
+      where: { id },
+      select: { guildId: true },
+    });
+    return offer?.guildId ?? null;
+  }
+}
+
+@Injectable()
 export class PathGuildIdScopeGuard extends GuildScopeGuard {
   canActivate(context: ExecutionContext): boolean {
     // Runs the shared query/body guildId check first, then also checks the path param.

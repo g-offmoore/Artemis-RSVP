@@ -163,6 +163,14 @@ export class ArtemisApi {
     });
   }
 
+  // Q03: answer a waitlist seat offer from its DM.
+  async answerWaitlistOffer(offerId: string, answer: "claim" | "decline", discordUserId: string) {
+    return this.request(`/api/v1/waitlist-offers/${encodeURIComponent(offerId)}/${answer}`, {
+      method: "POST",
+      body: { discordUserId },
+    });
+  }
+
   async backupDmAction(
     eventId: string,
     payload: { actorDiscordId: string; participantId: string; action: "pull" | "release" | "decline"; reason?: string },
