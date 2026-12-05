@@ -37,6 +37,21 @@ export class DiscordEventPostService {
     private readonly metrics: MetricsService,
   ) {}
 
+  /**
+   * Bring an already-posted event's message up to date after seats change
+   * (tables, seating runs, locks, waitlist claims). Never posts an event that
+   * isn't posted yet, and never fails the caller: a stale post is logged.
+   */
+  async refreshIfPosted(eventId: string, actorDiscordId = "system"): Promise<void> {
+    const row = await this.prisma.client.event
+      .findUnique({ where: { id: eventId }, select: { messageId: true } })
+      .catch(() => null);
+    if (!row?.messageId) return;
+    await this.publishEventPost(eventId, actorDiscordId).catch((err) =>
+      this.logger.warn({ err, eventId }, "Could not refresh event post"),
+    );
+  }
+
   async publishEventPost(eventId: string, actorDiscordId: string) {
     const token = process.env.DISCORD_TOKEN;
     if (!token) {
@@ -52,6 +67,8 @@ export class DiscordEventPostService {
         participants: true,
         // K01: waitlisted signups are left out of the public counts.
         rsvps: { select: { id: true, status: true } },
+        // People waitlisted by seating are waiting for a seat, not taking one.
+        assignments: { select: { eventParticipantId: true, status: true } },
         eventType: true,
       },
     });
