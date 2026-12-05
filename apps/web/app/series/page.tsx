@@ -1,81 +1,76 @@
 import Link from "next/link";
-import { CalendarRange, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { artemisApi, EventSeriesSummary } from "../../src/lib/artemis-api";
 import { requireSession } from "../../src/lib/auth";
 import { seriesScheduleLabel } from "../../src/lib/series-schedule";
 
+export const metadata = { title: "Series" };
 
+function formatHour(hour: number, minute: number) {
+  const h = hour % 12 === 0 ? 12 : hour % 12;
+  return `${h}:${String(minute).padStart(2, "0")} ${hour < 12 ? "AM" : "PM"}`;
+}
 
 export default async function SeriesPage() {
   const session = await requireSession();
   const guildId = session.activeGuildId;
-  const seriesList = await artemisApi<EventSeriesSummary[]>(
-    `/api/v1/series?guildId=${guildId}`,
-    { guildId },
-  ).catch(() => [] as EventSeriesSummary[]);
+  const seriesList = await artemisApi<EventSeriesSummary[]>(`/api/v1/series?guildId=${guildId}`, { guildId }).catch(
+    () => [] as EventSeriesSummary[],
+  );
 
   return (
     <>
-      <nav className="breadcrumbs" aria-label="Breadcrumb">
-        <Link href="/">Dashboard</Link>
-        <span>/</span>
-        <span>Series</span>
-      </nav>
       <section className="page-title">
         <div>
-          <h1>Recurring Series</h1>
-          <p className="muted">
-            Weekly event templates and their generated occurrences.
-          </p>
+          <h1>Series</h1>
+          <p>Events that repeat. A series makes each event for you; you post them.</p>
         </div>
-        <Link className="button" href="/series/new">
-          <Plus size={16} />
-          New series
-        </Link>
+        <div className="page-actions">
+          <Link className="button" href="/series/new">
+            <Plus size={16} aria-hidden />
+            New series
+          </Link>
+        </div>
       </section>
 
       {seriesList.length === 0 ? (
         <section className="empty-state-card">
-          <h3>No series configured</h3>
-          <p className="muted">
-            Create a recurring template to automatically generate weekly events.
-          </p>
+          <h3>No series yet</h3>
+          <p>Set one up for game nights that repeat, and Artemis makes the events on schedule.</p>
           <Link className="button" href="/series/new">
-            Create recurring series
+            Set up a series
           </Link>
         </section>
       ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Series</th>
-              <th>Schedule</th>
-              <th>Game</th>
-              <th>Events</th>
-            </tr>
-          </thead>
-          <tbody>
-            {seriesList.map((s) => (
-              <tr key={s.id}>
-                <td>
-                  <Link href={`/series/${s.id}`}>
-                    <CalendarRange
-                      size={14}
-                      style={{ verticalAlign: "middle", marginRight: "0.4rem" }}
-                    />
-                    {s.name}
-                  </Link>
-                  <div className="muted" style={{ fontSize: "0.75rem" }}>
-                    {s.id}
-                  </div>
-                </td>
-                <td>{seriesScheduleLabel(s)}</td>
-                <td>{s.defaultGameSystem}</td>
-                <td>{s._count.events}</td>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Series</th>
+                <th>Schedule</th>
+                <th className="num">Events made</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {seriesList.map((s) => (
+                <tr key={s.id}>
+                  <td>
+                    <Link href={`/series/${s.id}`}>
+                      <strong>{s.name}</strong>
+                    </Link>
+                    <div className="muted" style={{ fontSize: "var(--text-sm)" }}>
+                      {s.defaultGameSystem}
+                    </div>
+                  </td>
+                  <td>
+                    {seriesScheduleLabel(s)}, {formatHour(s.defaultStartHour, s.defaultStartMinute)}
+                  </td>
+                  <td className="num">{s._count.events}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   );

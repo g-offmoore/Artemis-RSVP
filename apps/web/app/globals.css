@@ -1379,6 +1379,86 @@ legend {
   outline-offset: 1px;
 }
 
+.recurrence {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.inline-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 0.75rem;
+}
+
+.inline-fields.center {
+  align-items: center;
+}
+
+.inline-fields > label {
+  flex: 0 1 12rem;
+}
+
+.inline-fields .unit {
+  padding-bottom: 0.625rem;
+  color: var(--ink-2);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-weight: 500;
+}
+
+.day-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+
+.day-picks .check {
+  padding: 0.375rem 0.625rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.day-picks .check:has(input:checked) {
+  border-color: var(--ink-2);
+  background: var(--panel-2);
+  font-weight: 700;
+}
+
+.recurrence-summary {
+  margin: 0 0 0.5rem;
+}
+
+.label-line {
+  margin: 0.75rem 0 0.375rem;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.date-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.date-chips li {
+  padding: 0.25rem 0.5rem;
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
 .more-options {
   border: 1px solid var(--line);
   border-radius: var(--radius);

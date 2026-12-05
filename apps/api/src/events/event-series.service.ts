@@ -102,7 +102,7 @@ export class EventSeriesService {
         events: {
           orderBy: { startAt: "asc" },
           where: { startAt: { gte: new Date() }, status: { not: "CANCELLED" } },
-          select: { id: true, title: true, startAt: true, status: true },
+          select: { id: true, title: true, startAt: true, endAt: true, status: true, messageId: true },
         },
         _count: { select: { events: true } },
       },

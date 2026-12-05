@@ -31,7 +31,7 @@ export function GenerateOccurrencesForm({ seriesId }: { seriesId: string }) {
       event.preventDefault();
       return;
     }
-    const confirmMessage = `Generate the next ${count} event${count === 1 ? "" : "s"} for this series?`;
+    const confirmMessage = `Make the next ${count} event${count === 1 ? "" : "s"} for this series? They start unposted.`;
     if (!window.confirm(confirmMessage)) {
       event.preventDefault();
     }
@@ -46,7 +46,7 @@ export function GenerateOccurrencesForm({ seriesId }: { seriesId: string }) {
       <input type="hidden" name="seriesId" value={seriesId} />
       <input type="hidden" name="requestId" value={requestId} />
       <label>
-        Generate next N events
+        How many
         <input
           name="count"
           type="number"
@@ -63,8 +63,8 @@ export function GenerateOccurrencesForm({ seriesId }: { seriesId: string }) {
           type="submit"
           disabled={pending || Boolean(validationError)}
         >
-          <CalendarPlus size={16} />
-          {pending ? "Generating" : "Generate occurrences"}
+          <CalendarPlus size={16} aria-hidden />
+          {pending ? "Making…" : `Make ${count > 0 && count <= 12 ? count : ""} event${count === 1 ? "" : "s"}`}
         </button>
         {validationError ? (
           <p className="form-message error">{validationError}</p>

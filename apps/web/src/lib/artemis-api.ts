@@ -152,6 +152,8 @@ export type EventSeriesDetail = EventSeriesSummary & {
     title: string;
     startAt: string;
     status: string;
+    endAt?: string;
+    messageId?: string | null;
   }>;
 };
 
