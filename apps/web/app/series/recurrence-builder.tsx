@@ -40,6 +40,13 @@ function todayIn(tz: string) {
   }
 }
 
+// "2026-12-11" as "Fri, Dec 11". Date-only keys, so format in UTC.
+function dayLabel(key: string) {
+  const d = new Date(`${key}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return key;
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(d);
+}
+
 function lines(text: string) {
   return text
     .split(/\n+/)
@@ -92,11 +99,11 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
   const unit = { DAILY: "day", WEEKLY: "week", MONTHLY: "month", YEARLY: "year" }[freq];
 
   return (
-    <fieldset className="span-all" style={{ display: "grid", gap: "0.75rem" }}>
+    <fieldset className="span-all recurrence">
       <legend>Schedule</legend>
       <input type="hidden" name="scheduleBuilder" value="1" />
       <input type="hidden" name="recurrenceSpec" value={"spec" in result && result.spec ? JSON.stringify(result.spec) : ""} />
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" }}>
+      <div className="inline-fields">
         <label>
           Repeats
           <select value={freq} onChange={(e) => setFreq(e.target.value as RecurrenceSpec["freq"])}>
@@ -110,7 +117,7 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
           Every
           <input type="number" min={1} max={52} value={interval} onChange={(e) => setIntervalCount(Number(e.target.value) || 1)} />
         </label>
-        <span>
+        <span className="unit">
           {unit}
           {interval === 1 ? "" : "s"}
         </span>
@@ -121,9 +128,9 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
       </div>
 
       {freq === "WEEKLY" ? (
-        <div role="group" aria-label="Days of the week" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
+        <div role="group" aria-label="Days of the week" className="day-picks">
           {RECURRENCE_WEEKDAYS.map((d) => (
-            <label key={d} style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
+            <label key={d} className="check">
               <input
                 type="checkbox"
                 checked={weekdays.includes(d)}
@@ -136,8 +143,8 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
       ) : null}
 
       {freq === "MONTHLY" ? (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center" }}>
-          <label style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
+        <div className="inline-fields center">
+          <label className="check">
             <input type="radio" checked={monthMode === "NTH"} onChange={() => setMonthMode("NTH")} />
             On the
           </label>
@@ -160,7 +167,7 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
               </option>
             ))}
           </select>
-          <label style={{ display: "flex", gap: "0.25rem", alignItems: "center" }}>
+          <label className="check">
             <input type="radio" checked={monthMode === "DAY"} onChange={() => setMonthMode("DAY")} />
             On day
           </label>
@@ -180,7 +187,7 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
         </div>
       ) : null}
 
-      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "end" }}>
+      <div className="inline-fields">
         <label>
           Ends
           <select value={endMode} onChange={(e) => setEndMode(e.target.value as typeof endMode)}>
@@ -204,7 +211,7 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
       </div>
 
       <label>
-        Skip these dates (YYYY-MM-DD, one per line)
+        Skip these dates (one per line, like 2026-12-25)
         <textarea rows={2} value={skips} onChange={(e) => setSkips(e.target.value)} placeholder="2026-12-25" />
       </label>
       <label>
@@ -222,15 +229,20 @@ export function RecurrenceBuilder({ timezone, initial }: { timezone: string; ini
           <p className="form-message error">{result.error}</p>
         ) : (
           <>
-            <p>
+            <p className="recurrence-summary">
               <strong>{result.summary}</strong> <span className="muted">({timezone})</span>
             </p>
             {result.slots.length === 0 ? (
               <p className="muted">No upcoming dates.</p>
             ) : (
-              <p className="muted">
-                Next: {result.slots.map((s) => (s.program ? `${s.key} (${s.program.title})` : s.key)).join(", ")}
-              </p>
+              <ol className="date-chips" aria-label="Next dates">
+                {result.slots.map((s) => (
+                  <li key={s.key}>
+                    {dayLabel(s.key)}
+                    {s.program ? <span className="muted"> · {s.program.title}</span> : null}
+                  </li>
+                ))}
+              </ol>
             )}
           </>
         )}

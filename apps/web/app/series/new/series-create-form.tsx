@@ -1,135 +1,144 @@
 "use client";
 
-import { useActionState, useMemo, useState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { CalendarRange } from "lucide-react";
 import { ActionState, createSeriesAction } from "../../actions";
+import type { ChannelSummary } from "../../../src/lib/artemis-api";
+import { GameField } from "../../event-kind-fields";
 import { RecurrenceBuilder } from "../recurrence-builder";
 
 const initialState: ActionState = { ok: false, message: "" };
 
+const ZONES = ["America/New_York", "America/Chicago", "America/Denver", "America/Los_Angeles", "UTC"];
+
+function clockLabel(totalMinutes: number) {
+  const m = ((totalMinutes % 1440) + 1440) % 1440;
+  const h = Math.floor(m / 60);
+  const min = m % 60;
+  return `${h % 12 === 0 ? 12 : h % 12}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
 export function SeriesCreateForm({
+  guildId,
   defaultChannelId,
   defaultTimezone,
 }: {
+  guildId: string;
   defaultChannelId?: string;
   defaultTimezone?: string;
 }) {
-  const [state, formAction, pending] = useActionState(
-    createSeriesAction,
-    initialState,
-  );
+  const [state, formAction, pending] = useActionState(createSeriesAction, initialState);
   const [timezone, setTimezone] = useState(defaultTimezone ?? "America/New_York");
-  const [startHour, setStartHour] = useState(18);
-  const [startMinute, setStartMinute] = useState(0);
+  // One time picker; the action still receives startHour and startMinute.
+  const [startTime, setStartTime] = useState("18:00");
   const [durationMinutes, setDurationMinutes] = useState(240);
+  const [channels, setChannels] = useState<ChannelSummary[] | null>(null);
+  const [channelId, setChannelId] = useState(defaultChannelId ?? "");
 
-  const timeSummary = useMemo(() => {
-    const hours = Math.floor(durationMinutes / 60);
-    const minutes = durationMinutes % 60;
-    const formattedHour = startHour % 12 === 0 ? 12 : startHour % 12;
-    const ampm = startHour < 12 ? "AM" : "PM";
-    const durationLabel = `${hours}h${minutes ? ` ${minutes}m` : ""}`;
-    return `At ${formattedHour}:${String(startMinute).padStart(2, "0")} ${ampm} for ${durationLabel}`;
-  }, [durationMinutes, startHour, startMinute]);
+  useEffect(() => {
+    fetch(`/api/guilds/${encodeURIComponent(guildId)}/channels`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then((data: ChannelSummary[]) => {
+        setChannels(data);
+        setChannelId((prev) => (data.some((c) => c.id === prev) ? prev : (data[0]?.id ?? prev)));
+      })
+      .catch(() => setChannels([]));
+  }, [guildId]);
+
+  const [hh, mm] = startTime.split(":").map((x) => Number(x) || 0);
+  const startHour = Math.min(23, Math.max(0, hh));
+  const startMinute = Math.min(59, Math.max(0, mm));
+  const zones = ZONES.includes(timezone) ? ZONES : [timezone, ...ZONES];
 
   return (
-    <section className="section-panel" aria-labelledby="create-series-heading">
-      <div className="section-heading">
-        <div>
-          <h2 id="create-series-heading">Create Series</h2>
-          <p className="muted">
-            Define a template for recurring events. Generate occurrences after
-            creation.
-          </p>
-        </div>
-      </div>
+    <section className="section-panel" aria-label="New series">
 
-      <form className="form-grid" action={formAction}>
-        <label>
-          Series name
-          <input
-            name="name"
-            required
-            maxLength={120}
-            placeholder="Friday Night D&amp;D"
-          />
-        </label>
-        <label>
-          Game
-          <select name="gameSystem" defaultValue="D&D">
-            <option value="D&D">D&amp;D</option>
-            <option value="Daggerheart">Daggerheart</option>
-            <option value="Board Game">Board Game</option>
-          </select>
-        </label>
-        <label>
-          Timezone
-          <input
-            name="timezone"
-            value={timezone}
-            onChange={(event) => setTimezone(event.target.value)}
-            required
-            placeholder="America/New_York"
-          />
-        </label>
-        <label>
-          Default start hour (0–23)
-          <input
-            name="startHour"
-            type="number"
-            min={0}
-            max={23}
-            value={startHour}
-            onChange={(event) => setStartHour(Number(event.target.value))}
-            required
-          />
-        </label>
-        <label>
-          Default start minute
-          <select
-            name="startMinute"
-            value={String(startMinute)}
-            onChange={(event) => setStartMinute(Number(event.target.value))}
-          >
-            <option value="0">:00</option>
-            <option value="15">:15</option>
-            <option value="30">:30</option>
-            <option value="45">:45</option>
-          </select>
-        </label>
-        <label>
-          Default duration (minutes)
-          <input
-            name="durationMinutes"
-            type="number"
-            min={30}
-            max={720}
-            value={durationMinutes}
-            onChange={(event) => setDurationMinutes(Number(event.target.value))}
-            required
-          />
-        </label>
-        <label>
-          Default channel
-          <input
-            name="defaultChannelId"
-            defaultValue={defaultChannelId}
-            required={!defaultChannelId}
-            placeholder={defaultChannelId ? undefined : "Required"}
-          />
-        </label>
-        <label>
-          Time
-          <input readOnly value={timeSummary} aria-readonly="true" />
-        </label>
+      <form className="create-form" action={formAction}>
+        <fieldset>
+          <legend>What</legend>
+          <div className="form-grid">
+            <label>
+              Series name
+              <input name="name" required maxLength={120} placeholder="Friday game night" />
+            </label>
+            <GameField placeholder="D&D" />
+          </div>
+        </fieldset>
+
+        <fieldset>
+          <legend>Time</legend>
+          <div className="form-grid">
+            <label>
+              Starts at
+              <input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+              <input type="hidden" name="startHour" value={startHour} />
+              <input type="hidden" name="startMinute" value={startMinute} />
+            </label>
+            <label>
+              Length (minutes)
+              <input
+                name="durationMinutes"
+                type="number"
+                min={30}
+                max={720}
+                step={15}
+                value={durationMinutes}
+                onChange={(e) => setDurationMinutes(Number(e.target.value))}
+                required
+              />
+              <small className="muted">Ends at {clockLabel(startHour * 60 + startMinute + (durationMinutes || 0))}.</small>
+            </label>
+            <label>
+              Time zone
+              <select name="timezone" value={timezone} onChange={(e) => setTimezone(e.target.value)} required>
+                {zones.map((z) => (
+                  <option key={z} value={z}>
+                    {z}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </fieldset>
+
         <RecurrenceBuilder timezone={timezone} />
-        <div className="form-actions span-all">
+
+        <fieldset>
+          <legend>Where</legend>
+          <label>
+            Discord channel
+            {channels && channels.length > 0 ? (
+              <select name="defaultChannelId" value={channelId} onChange={(e) => setChannelId(e.target.value)} required>
+                {channels.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                name="defaultChannelId"
+                value={channelId}
+                onChange={(e) => setChannelId(e.target.value.trim())}
+                required={!defaultChannelId}
+                pattern="^\d{17,20}$"
+                title="Discord channel IDs are numeric and usually 17–20 digits."
+                placeholder={channels === null ? "Loading channels…" : "Channel ID"}
+              />
+            )}
+            {channels && channels.length === 0 ? (
+              <small className="muted">Artemis couldn't list channels. Paste the channel ID instead.</small>
+            ) : null}
+          </label>
+        </fieldset>
+
+        <div className="form-actions">
           <button className="button" type="submit" disabled={pending}>
-            <CalendarRange size={16} />
-            {pending ? "Creating" : "Create series"}
+            <CalendarRange size={16} aria-hidden />
+            {pending ? "Creating…" : "Create series"}
           </button>
           {state.message ? (
-            <p className={state.ok ? "form-message ok" : "form-message error"}>
+            <p className={state.ok ? "form-message ok" : "form-message error"} role="status">
               {state.message}
             </p>
           ) : null}

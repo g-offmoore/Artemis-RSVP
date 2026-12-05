@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CalendarRange } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import {
   artemisApi,
   EventSeriesDetail,
@@ -12,6 +12,9 @@ import { ExportLinks } from "../../export-links";
 import { seriesScheduleLabel } from "../../../src/lib/series-schedule";
 import type { RecurrenceSpec } from "@artemis/domain/recurrence";
 import { ScheduleEditor } from "./schedule-editor";
+import { formatDate, formatRange } from "../../../src/lib/format";
+import { eventStatusLabel } from "../../../src/lib/labels";
+import { StatusTag } from "../../ui/status-tag";
 
 type UpcomingSlots = {
   summary: string;
@@ -26,88 +29,120 @@ function formatHour(hour: number, minute: number) {
   return `${h}:${String(minute).padStart(2, "0")} ${ampm}`;
 }
 
-export default async function SeriesDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+function lengthLabel(minutes: number) {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
+}
+
+// "2026-12-11" as "Fri, Dec 11".
+function dayLabel(key: string) {
+  const d = new Date(`${key}T12:00:00Z`);
+  if (Number.isNaN(d.getTime())) return key;
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" }).format(d);
+}
+
+export default async function SeriesDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const session = await requireSession();
   const guildId = session.activeGuildId;
   const [series, settings, upcoming] = await Promise.all([
     artemisApi<EventSeriesDetail>(`/api/v1/series/${id}`, { guildId }),
-    artemisApi<GuildSettings>(
-      `/api/v1/guild-settings?guildId=${guildId}`,
-      { guildId },
-    ).catch(() => null),
+    artemisApi<GuildSettings>(`/api/v1/guild-settings?guildId=${guildId}`, { guildId }).catch(() => null),
     artemisApi<UpcomingSlots>(`/api/v1/series/${id}/upcoming-slots?count=6`, { guildId }).catch(() => null),
   ]);
 
-  const eventTimeZone =
-    settings?.defaultTimezone ??
-    process.env.ARTEMIS_EVENT_TIME_ZONE ??
-    "America/New_York";
+  const eventTimeZone = settings?.defaultTimezone ?? process.env.ARTEMIS_EVENT_TIME_ZONE ?? "America/New_York";
 
-  const upcomingEvents = series.events.filter(
-    (e) => e.status !== "CANCELLED" && e.status !== "ARCHIVED",
-  );
-  const timelineEvents = [...series.events].sort(
-    (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime(),
-  );
+  // The API returns this series' events from now on, oldest first.
+  const upcomingEvents = series.events.filter((e) => e.status !== "CANCELLED" && e.status !== "ARCHIVED");
+  const unposted = upcomingEvents.filter((e) => !e.messageId);
 
   return (
     <>
+      <nav className="breadcrumbs" aria-label="Breadcrumb">
+        <Link href="/series">Series</Link>
+        <span aria-hidden>/</span>
+        <span aria-current="page">{series.name}</span>
+      </nav>
       <section className="page-title">
         <div>
-          <Link className="muted" href="/series">
-            Back to series
-          </Link>
-          <h1>
-            <CalendarRange
-              size={20}
-              style={{ verticalAlign: "middle", marginRight: "0.5rem" }}
-            />
-            {series.name}
-          </h1>
-          <p className="muted">
-            {seriesScheduleLabel(series)} &mdash;{" "}
-            {formatHour(series.defaultStartHour, series.defaultStartMinute)},{" "}
-            {series.defaultDurationMinutes / 60}h &mdash;{" "}
-            {series.defaultGameSystem}
+          <h1>{series.name}</h1>
+          <p>
+            {upcoming?.summary ?? seriesScheduleLabel(series)} · {formatHour(series.defaultStartHour, series.defaultStartMinute)} for{" "}
+            {lengthLabel(series.defaultDurationMinutes)} · {series.defaultGameSystem}
           </p>
         </div>
       </section>
 
-      <section className="grid">
-        <div className="stat">
-          <span className="muted">Total events</span>
-          <strong>{series._count.events}</strong>
+      {unposted.length > 0 ? (
+        <div className="notice" data-tone="warn" role="status">
+          <AlertTriangle size={18} aria-hidden />
+          <p>
+            <strong>
+              {unposted.length} {unposted.length === 1 ? "event isn't" : "events aren't"} posted yet.
+            </strong>{" "}
+            A series makes events without posting them. Open each one to post it, or set a time for it to post on its own.
+          </p>
         </div>
-        <div className="stat">
-          <span className="muted">Upcoming</span>
-          <strong>{upcomingEvents.length}</strong>
-        </div>
+      ) : null}
+
+      <section className="subsection first" aria-labelledby="series-events-heading">
+        <h2 id="series-events-heading">Upcoming events</h2>
+        {upcomingEvents.length === 0 ? (
+          <p className="empty-state">No upcoming events. Make the next ones below.</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>When</th>
+                  <th>Event</th>
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {upcomingEvents.map((event) => {
+                  const status = eventStatusLabel(event);
+                  return (
+                    <tr key={event.id}>
+                      <td style={{ whiteSpace: "nowrap" }}>{formatRange(event.startAt, event.endAt, eventTimeZone)}</td>
+                      <td>
+                        <Link href={`/events/${event.id}`}>{event.title}</Link>
+                      </td>
+                      <td>
+                        <StatusTag tone={status.tone}>{status.label}</StatusTag>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="section-panel" aria-labelledby="generate-heading">
-        <div className="section-heading">
-          <div>
-            <h2 id="generate-heading">Generate Occurrences</h2>
-            <p className="muted">
-              Creates the next N events starting after the last generated
-              occurrence. Each generated event uses the series defaults and can
-              be individually edited.
-            </p>
-          </div>
-        </div>
+        <h2 id="generate-heading">Make the next events</h2>
+        <p className="muted">
+          Artemis picks up after the last event it made, using this series&apos; settings. You can change each event after.
+        </p>
         {upcoming ? (
-          <p className="muted">
-            {upcoming.slots.length === 0
-              ? "The schedule has no more dates."
-              : `Next dates: ${upcoming.slots
-                  .map((s) => (s.program ? `${s.key} (${s.program.title})` : s.key))
-                  .join(", ")}`}
-          </p>
+          upcoming.slots.length === 0 ? (
+            <p className="muted">The schedule has no more dates.</p>
+          ) : (
+            <>
+              <p className="label-line">Next dates on the schedule</p>
+              <ol className="date-chips" aria-label="Next dates on the schedule">
+                {upcoming.slots.map((s) => (
+                  <li key={s.key}>
+                    {dayLabel(s.key)}
+                    {s.program ? <span className="muted"> · {s.program.title}</span> : null}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )
         ) : null}
         <GenerateOccurrencesForm seriesId={series.id} />
       </section>
@@ -126,98 +161,12 @@ export default async function SeriesDetailPage({
         }}
         occurrences={upcomingEvents.map((e) => ({
           id: e.id,
-          label: `${new Intl.DateTimeFormat("en-US", { timeZone: eventTimeZone, dateStyle: "medium" }).format(new Date(e.startAt))} · ${e.title}`,
+          label: `${formatDate(e.startAt, eventTimeZone)} · ${e.title}`,
         }))}
       />
 
-      {series.eventType && (
-        <SeriesSignupOptionsPanel seriesId={series.id} current={series.eventType} />
-      )}
+      {series.eventType && <SeriesSignupOptionsPanel seriesId={series.id} current={series.eventType} />}
       <ExportLinks scope="seriesId" id={series.id} />
-
-      <h2>Upcoming Events in This Series</h2>
-      {upcomingEvents.length === 0 ? (
-        <p className="muted">No upcoming events. Generate occurrences above.</p>
-      ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Event</th>
-              <th>Date</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            {upcomingEvents.map((event) => (
-              <tr key={event.id}>
-                <td>
-                  <Link href={`/events/${event.id}`}>{event.title}</Link>
-                </td>
-                <td>
-                  {new Intl.DateTimeFormat("en-US", {
-                    timeZone: eventTimeZone,
-                    dateStyle: "medium",
-                    timeStyle: "short",
-                  }).format(new Date(event.startAt))}
-                </td>
-                <td>
-                  <span className="status">{event.status}</span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-
-      <section
-        className="section-panel"
-        aria-labelledby="series-timeline-heading"
-      >
-        <div className="section-heading">
-          <div>
-            <h2 id="series-timeline-heading">Series Timeline</h2>
-            <p className="muted">
-              Generated occurrences in chronological order, including already
-              completed events.
-            </p>
-          </div>
-          <Link className="button secondary" href="/#upcoming-events">
-            Back to upcoming events
-          </Link>
-        </div>
-        {timelineEvents.length === 0 ? (
-          <p className="muted">No events generated for this series yet.</p>
-        ) : (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>When</th>
-                <th>Event</th>
-                <th>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {timelineEvents.map((event) => (
-                <tr key={event.id}>
-                  <td>
-                    {new Intl.DateTimeFormat("en-US", {
-                      timeZone: eventTimeZone,
-                      dateStyle: "full",
-                      timeStyle: "short",
-                    }).format(new Date(event.startAt))}
-                  </td>
-                  <td>
-                    <Link href={`/events/${event.id}`}>{event.title}</Link>
-                  </td>
-                  <td>
-                    <span className="status">{event.status}</span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
     </>
   );
 }

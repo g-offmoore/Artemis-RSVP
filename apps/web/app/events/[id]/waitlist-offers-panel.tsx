@@ -1,3 +1,5 @@
+import { formatDateTime } from "../../../src/lib/format";
+
 // Q03: staff view of seats offered from the waitlist after seating locked.
 
 export type WaitlistOfferRow = {
@@ -21,10 +23,18 @@ const LABEL: Record<WaitlistOfferRow["status"], string> = {
   INVALIDATED: "Withdrawn",
 };
 
-export function WaitlistOffersPanel({ offers, timeZone }: { offers: WaitlistOfferRow[]; timeZone: string }) {
-  const fmt = new Intl.DateTimeFormat("en-US", { timeZone, dateStyle: "short", timeStyle: "short" });
+export function WaitlistOffersPanel({
+  offers,
+  timeZone,
+  names = {},
+}: {
+  offers: WaitlistOfferRow[];
+  timeZone: string;
+  /** Discord user ID to display name, from the event's signups. */
+  names?: Record<string, string>;
+}) {
   return (
-    <section className="section-panel" aria-labelledby="waitlist-offers-heading">
+    <section className="subsection" aria-labelledby="waitlist-offers-heading">
       <h2 id="waitlist-offers-heading">Seats offered from the waitlist</h2>
       <p className="muted">
         When a seat opens after seating is locked, Artemis offers it by DM to the oldest waiting signup that fits, with 30
@@ -33,6 +43,7 @@ export function WaitlistOffersPanel({ offers, timeZone }: { offers: WaitlistOffe
       {offers.length === 0 ? (
         <p className="muted">No offers yet.</p>
       ) : (
+        <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
@@ -47,15 +58,15 @@ export function WaitlistOffersPanel({ offers, timeZone }: { offers: WaitlistOffe
             {offers.map((o) => (
               <tr key={o.id}>
                 <td>
-                  <code>{o.discordUserId}</code>
+                  {names[o.discordUserId] ?? <code>{o.discordUserId}</code>}
                   {o.partySize > 1 ? ` +${o.partySize - 1}` : ""}
                 </td>
                 <td>{o.eventTable.title}</td>
                 <td>
                   {LABEL[o.status]}
-                  {o.status === "PENDING" ? ` (until ${fmt.format(new Date(o.expiresAt))})` : ""}
+                  {o.status === "PENDING" ? ` (until ${formatDateTime(o.expiresAt, timeZone)})` : ""}
                 </td>
-                <td>{fmt.format(new Date(o.createdAt))}</td>
+                <td>{formatDateTime(o.createdAt, timeZone)}</td>
                 <td>
                   {o.status === "PENDING" && !o.notifiedAt && o.lastError ? `DM failed: ${o.lastError}` : (o.reason ?? "")}
                 </td>
@@ -63,6 +74,7 @@ export function WaitlistOffersPanel({ offers, timeZone }: { offers: WaitlistOffe
             ))}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useState } from "react";
 import { RefreshCw, Trash2 } from "lucide-react";
 import { WeeklyDigestSummary } from "../../src/lib/artemis-api";
 import {
@@ -9,6 +9,7 @@ import {
   refreshWeeklyDigestAction,
   removeWeeklyDigestAction,
 } from "../actions";
+import { relativeTime } from "../../src/lib/format";
 
 const emptyState: ActionState = { ok: false, message: "" };
 
@@ -24,9 +25,17 @@ export function WeeklyDigests({
   canEdit: boolean;
 }) {
   const [addState, addAction, addPending] = useActionState(createWeeklyDigestAction, emptyState);
+  const [channels, setChannels] = useState<Array<{ id: string; name: string }> | null>(null);
+  useEffect(() => {
+    fetch(`/api/guilds/${encodeURIComponent(guildId)}/channels`)
+      .then((r) => (r.ok ? r.json() : []))
+      .then(setChannels)
+      .catch(() => setChannels([]));
+  }, [guildId]);
+  const channelName = (id: string) => channels?.find((c) => c.id === id)?.name;
 
   return (
-    <section className="section-panel" aria-labelledby="digest-heading">
+    <section id="digest" className="section-panel" aria-labelledby="digest-heading">
       <div className="section-heading">
         <div>
           <h2 id="digest-heading">Weekly digest</h2>
@@ -39,18 +48,36 @@ export function WeeklyDigests({
 
       {digests.length === 0 ? <p className="muted">No weekly digest yet.</p> : null}
       {digests.map((d) => (
-        <DigestRow key={d.id} guildId={guildId} digest={d} canEdit={canEdit} />
+        <DigestRow key={d.id} guildId={guildId} digest={d} canEdit={canEdit} channelName={channelName(d.channelId)} />
       ))}
 
       {canEdit ? (
         <form className="form-grid compact" action={addAction} style={{ marginTop: "1rem" }}>
           <label>
-            Channel ID
-            <input name="channelId" required pattern="^\d{17,20}$" placeholder="123456789012345678" />
+            Channel
+            {channels && channels.length > 0 ? (
+              <select name="channelId" required defaultValue="">
+                <option value="" disabled>
+                  Pick a channel
+                </option>
+                {channels.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    #{c.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                name="channelId"
+                required
+                pattern="^\d{17,20}$"
+                placeholder={channels === null ? "Loading channels…" : "Channel ID"}
+              />
+            )}
           </label>
           <div className="form-actions">
             <button className="button" type="submit" disabled={addPending}>
-              {addPending ? "Posting" : "Add weekly digest"}
+              {addPending ? "Posting…" : "Add weekly digest"}
             </button>
             {addState.message ? (
               <p className={addState.ok ? "form-message ok" : "form-message error"}>{addState.message}</p>
@@ -62,7 +89,17 @@ export function WeeklyDigests({
   );
 }
 
-function DigestRow({ guildId, digest, canEdit }: { guildId: string; digest: WeeklyDigestSummary; canEdit: boolean }) {
+function DigestRow({
+  guildId,
+  digest,
+  canEdit,
+  channelName,
+}: {
+  guildId: string;
+  digest: WeeklyDigestSummary;
+  canEdit: boolean;
+  channelName?: string;
+}) {
   const [refreshState, refreshAction, refreshPending] = useActionState(refreshWeeklyDigestAction, emptyState);
   const [removeState, removeAction, removePending] = useActionState(removeWeeklyDigestAction, emptyState);
   const link = digest.messageId ? `https://discord.com/channels/${guildId}/${digest.channelId}/${digest.messageId}` : null;
@@ -73,10 +110,22 @@ function DigestRow({ guildId, digest, canEdit }: { guildId: string; digest: Week
       : "Posted, not pinned";
 
   return (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: "0.75rem", alignItems: "center", marginBottom: "0.5rem" }}>
+    <div className="digest-row">
       <span>
-        Channel <code>{digest.channelId}</code> · {link ? <a href={link} target="_blank" rel="noopener noreferrer">{state}</a> : state}
-        {digest.lastEditedAt ? <span className="muted"> · updated {new Date(digest.lastEditedAt).toLocaleString()}</span> : null}
+        {channelName ? <strong>#{channelName}</strong> : <code>{digest.channelId}</code>} ·{" "}
+        {link ? (
+          <a href={link} target="_blank" rel="noopener noreferrer">
+            {state}
+          </a>
+        ) : (
+          state
+        )}
+        {digest.lastEditedAt ? (
+          <span className="muted" suppressHydrationWarning>
+            {" "}
+            · updated {relativeTime(digest.lastEditedAt)}
+          </span>
+        ) : null}
       </span>
       {digest.lastError ? <span className="form-message error">{digest.lastError}</span> : null}
       {canEdit ? (
@@ -84,7 +133,7 @@ function DigestRow({ guildId, digest, canEdit }: { guildId: string; digest: Week
           <form action={refreshAction}>
             <input type="hidden" name="digestId" value={digest.id} />
             <button className="button secondary" type="submit" disabled={refreshPending}>
-              <RefreshCw size={14} />
+              <RefreshCw size={14} aria-hidden />
               {refreshPending ? "Updating" : "Update now"}
             </button>
           </form>
@@ -96,7 +145,7 @@ function DigestRow({ guildId, digest, canEdit }: { guildId: string; digest: Week
           >
             <input type="hidden" name="digestId" value={digest.id} />
             <button className="button secondary" type="submit" disabled={removePending}>
-              <Trash2 size={14} />
+              <Trash2 size={14} aria-hidden />
               Remove
             </button>
           </form>

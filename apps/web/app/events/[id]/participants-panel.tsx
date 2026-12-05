@@ -2,6 +2,8 @@
 
 import { useActionState } from "react";
 import { removeRsvpAction, ActionState } from "../../actions";
+import { confirmationLabel, humanize } from "../../../src/lib/labels";
+import { StatusTag } from "../../ui/status-tag";
 
 const emptyState: ActionState = { ok: false, message: "" };
 
@@ -54,7 +56,7 @@ function RemoveRsvpButton({
         style={{ padding: "0.2rem 0.5rem", fontSize: "0.75rem" }}
         title={state.message || undefined}
       >
-        {pending ? "…" : "Remove"}
+        {pending ? "Removing…" : "Remove"}
       </button>
     </form>
   );
@@ -75,15 +77,15 @@ export function ParticipantsPanel({
 
   return (
     <>
-      <h2>Participants</h2>
+      <div className="table-wrap">
       <table className="table">
         <thead>
           <tr>
             <th>Name</th>
-            <th>Category</th>
+            <th>Track</th>
             <th>Role</th>
-            <th>Attendance</th>
-            <th>Assignment</th>
+            <th>Confirmed</th>
+            <th>Seat</th>
             <th></th>
           </tr>
         </thead>
@@ -99,13 +101,17 @@ export function ParticipantsPanel({
               ? table?.title
                 ? `${table.title}${assignment.status.startsWith("PROJECTED") ? " (projected)" : ""}`
                 : assignment.status
-              : "Unassigned";
+              : "Not seated yet";
             return (
               <tr key={participant.id}>
                 <td>{participant.displayName}</td>
-                <td>{participant.playerCategory}</td>
-                <td>{participant.signupRole ?? "PLAYER"}</td>
-                <td>{participant.confirmationStatus}</td>
+                <td>{humanize(participant.playerCategory)}</td>
+                <td>{humanize(participant.signupRole ?? "PLAYER")}</td>
+                <td>
+                  <StatusTag tone={confirmationLabel(participant.confirmationStatus).tone}>
+                    {confirmationLabel(participant.confirmationStatus).label}
+                  </StatusTag>
+                </td>
                 <td>{assignmentLabel}</td>
                 <td>
                   {participant.discordUserId ? (
@@ -121,11 +127,12 @@ export function ParticipantsPanel({
           })}
           {participants.length === 0 && (
             <tr>
-              <td colSpan={6} className="muted">No participants.</td>
+              <td colSpan={6} className="muted">Nobody has signed up yet. Signups happen on the Discord post.</td>
             </tr>
           )}
         </tbody>
       </table>
+      </div>
     </>
   );
 }
