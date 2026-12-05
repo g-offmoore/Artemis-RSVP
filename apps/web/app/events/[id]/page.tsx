@@ -454,7 +454,7 @@ export default async function EventPage({
           assignments={event.assignments}
           tables={event.tables}
         />
-        <BackupDmPanel eventId={event.id} candidates={backupDmCandidates ?? []} />
+        <BackupDmPanel eventId={event.id} candidates={backupDmCandidates ?? []} timeZone={eventTimeZone} />
       </>
     ),
   });

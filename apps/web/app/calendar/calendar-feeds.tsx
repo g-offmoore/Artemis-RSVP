@@ -9,6 +9,7 @@ import {
   revokeCalendarFeedAction,
 } from "../actions";
 import type { CalendarFeedList } from "../../src/lib/artemis-api";
+import { formatDate, formatDateTime } from "../../src/lib/format";
 
 const emptyState: ActionState = { ok: false, message: "" };
 const emptyCreateState: CalendarFeedActionState = { ok: false, message: "" };
@@ -18,9 +19,11 @@ const emptyCreateState: CalendarFeedActionState = { ok: false, message: "" };
 export function CalendarFeeds({
   list,
   series,
+  timeZone,
 }: {
   list: CalendarFeedList;
   series: { id: string; name: string }[];
+  timeZone: string;
 }) {
   const [created, createAction, creating] = useActionState(createCalendarFeedAction, emptyCreateState);
   const [revoked, revokeAction, revoking] = useActionState(revokeCalendarFeedAction, emptyState);
@@ -28,7 +31,7 @@ export function CalendarFeeds({
   const [scope, setScope] = useState<"GUILD" | "SERIES">("GUILD");
 
   return (
-    <section className="card" id="calendar-feeds">
+    <section className="section-panel" id="calendar-feeds">
       <h2>Calendar subscriptions</h2>
       <p className="muted">
         A subscription link lets anyone add this server&apos;s posted events to Google Calendar, Apple Calendar or
@@ -37,7 +40,7 @@ export function CalendarFeeds({
         do not reach Artemis.
       </p>
 
-      <form action={createAction}>
+      <form action={createAction} className="feed-form">
         <div className="field">
           <label htmlFor="feed-scope">Events</label>
           <select
@@ -68,10 +71,10 @@ export function CalendarFeeds({
           <label htmlFor="feed-label">Name (optional)</label>
           <input id="feed-label" name="label" maxLength={80} placeholder="Shown as the calendar's name" />
         </div>
-        <button type="submit" disabled={creating}>
+        <button className="button" type="submit" disabled={creating}>
           {creating ? "Creating…" : "Create link"}
         </button>
-        {created.message && <p className={created.ok ? "success" : "error"}>{created.message}</p>}
+        {created.message && <p className={created.ok ? "form-message ok" : "form-message error"}>{created.message}</p>}
         {created.url && (
           <div className="field">
             <label htmlFor="feed-url">Subscription link</label>
@@ -87,7 +90,8 @@ export function CalendarFeeds({
       {list.feeds.length === 0 ? (
         <p className="muted">No subscription links yet.</p>
       ) : (
-        <table>
+        <div className="table-wrap">
+        <table className="table">
           <thead>
             <tr>
               <th>Name</th>
@@ -102,12 +106,12 @@ export function CalendarFeeds({
               <tr key={feed.id}>
                 <td>{feed.label || "Untitled"}</td>
                 <td>{feed.scope === "SERIES" ? `Series: ${feed.seriesName ?? "removed"}` : "All posted events"}</td>
-                <td>{new Date(feed.createdAt).toLocaleDateString()}</td>
-                <td>{feed.lastAccessedAt ? new Date(feed.lastAccessedAt).toLocaleString() : "Never"}</td>
+                <td>{formatDate(feed.createdAt, timeZone)}</td>
+                <td>{feed.lastAccessedAt ? formatDateTime(feed.lastAccessedAt, timeZone) : "Never"}</td>
                 <td>
                   <form action={revokeAction}>
                     <input type="hidden" name="feedId" value={feed.id} />
-                    <button type="submit" disabled={revoking}>
+                    <button className="button secondary small" type="submit" disabled={revoking}>
                       Turn off
                     </button>
                   </form>
@@ -116,8 +120,9 @@ export function CalendarFeeds({
             ))}
           </tbody>
         </table>
+        </div>
       )}
-      {revoked.message && <p className={revoked.ok ? "success" : "error"}>{revoked.message}</p>}
+      {revoked.message && <p className={revoked.ok ? "form-message ok" : "form-message error"}>{revoked.message}</p>}
 
       <h3>Personal links</h3>
       <p className="muted">
@@ -125,11 +130,11 @@ export function CalendarFeeds({
         {list.personalCount} active. Turning them all off is for emergencies, such as links being shared publicly.
       </p>
       <form action={revokeAllAction}>
-        <button type="submit" disabled={revokingAll || list.personalCount === 0}>
+        <button className="button danger" type="submit" disabled={revokingAll || list.personalCount === 0}>
           Turn off all personal links
         </button>
       </form>
-      {revokedAll.message && <p className={revokedAll.ok ? "success" : "error"}>{revokedAll.message}</p>}
+      {revokedAll.message && <p className={revokedAll.ok ? "form-message ok" : "form-message error"}>{revokedAll.message}</p>}
     </section>
   );
 }

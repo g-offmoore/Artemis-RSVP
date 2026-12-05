@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { artemisApi, AmbassadorProfile } from "../../../src/lib/artemis-api";
+import { artemisApi, AmbassadorProfile, GuildSettings } from "../../../src/lib/artemis-api";
+import { formatDate } from "../../../src/lib/format";
+import { StatusTag } from "../../ui/status-tag";
 import { requireSession } from "../../../src/lib/auth";
 import { EditAmbassadorForm } from "./edit-ambassador-form";
 
@@ -10,50 +12,53 @@ export default async function AmbassadorPage({
 }) {
   const { id } = await params;
   const session = await requireSession();
-  const ambassador = await artemisApi<AmbassadorProfile>(`/api/v1/ambassadors/${id}`, {
-    guildId: session.activeGuildId,
-  });
+  const guildId = session.activeGuildId;
+  const [ambassador, settings] = await Promise.all([
+    artemisApi<AmbassadorProfile>(`/api/v1/ambassadors/${id}`, { guildId }),
+    artemisApi<GuildSettings>(`/api/v1/guild-settings?guildId=${guildId}`, { guildId }).catch(() => null),
+  ]);
+  const timeZone = settings?.defaultTimezone ?? process.env.ARTEMIS_EVENT_TIME_ZONE ?? "America/New_York";
 
   return (
     <>
+      <nav className="breadcrumbs" aria-label="Breadcrumb">
+        <Link href="/ambassadors">Hosts</Link>
+        <span aria-hidden>/</span>
+        <span aria-current="page">{ambassador.displayName}</span>
+      </nav>
       <section className="page-title">
         <div>
-          <Link className="muted" href="/ambassadors">
-            Back to ambassadors
-          </Link>
           <h1>{ambassador.displayName}</h1>
-          <p className="muted">
-            Discord: {ambassador.discordUserId} &mdash;{" "}
-            <span className={ambassador.active ? "status" : "muted"}>
-              {ambassador.active ? "Active" : "Inactive"}
-            </span>
+          <p>
+            <StatusTag tone={ambassador.active ? "ok" : "neutral"}>{ambassador.active ? "Active" : "Inactive"}</StatusTag>{" "}
+            <span className="muted">Discord ID {ambassador.discordUserId}</span>
           </p>
         </div>
       </section>
 
-      <section className="grid">
-        <div className="stat">
-          <span className="muted">DMs (30d)</span>
-          <strong>{ambassador.dmCountLast30Days}</strong>
+      <dl className="facts">
+        <div>
+          <dt>Hosted in the last 30 days</dt>
+          <dd>{ambassador.dmCountLast30Days}</dd>
         </div>
-        <div className="stat">
-          <span className="muted">Backup Pulls (90d)</span>
-          <strong>{ambassador.backupPullCountLast90Days}</strong>
+        <div>
+          <dt>Pulled in as backup (90 days)</dt>
+          <dd>{ambassador.backupPullCountLast90Days}</dd>
         </div>
-        <div className="stat">
-          <span className="muted">Last DM</span>
-          <strong style={{ fontSize: "0.85rem" }}>
-            {ambassador.lastDmDate ? new Date(ambassador.lastDmDate).toLocaleDateString() : "—"}
-          </strong>
+        <div>
+          <dt>Last hosted</dt>
+          <dd>{ambassador.lastDmDate ? formatDate(ambassador.lastDmDate, timeZone) : "Not yet"}</dd>
         </div>
-        <div className="stat">
-          <span className="muted">Tables</span>
-          <strong>{ambassador._count?.tables ?? "—"}</strong>
+        <div>
+          <dt>Tables</dt>
+          <dd>{ambassador._count?.tables ?? 0}</dd>
         </div>
-      </section>
+      </dl>
 
-      <h2>Edit Profile</h2>
-      <EditAmbassadorForm ambassador={ambassador} />
+      <section className="section-panel">
+        <h2>Profile</h2>
+        <EditAmbassadorForm ambassador={ambassador} />
+      </section>
     </>
   );
 }

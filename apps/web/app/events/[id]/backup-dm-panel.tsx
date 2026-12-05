@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { ActionState, backupDmActionAction } from "../../actions";
+import { formatDate } from "../../../src/lib/format";
 
 type Candidate = {
   rsvpId: string;
@@ -19,9 +20,11 @@ const initialState: ActionState = { ok: false, message: "" };
 export function BackupDmPanel({
   eventId,
   candidates,
+  timeZone,
 }: {
   eventId: string;
   candidates: Candidate[];
+  timeZone: string;
 }) {
   const [state, formAction, pending] = useActionState(
     backupDmActionAction,
@@ -65,7 +68,7 @@ export function BackupDmPanel({
                 <strong>#{idx + 1}</strong> &nbsp;<code>{c.discordUserId}</code>
               </td>
               <td>{c.backupDmStatus ?? "Available"}</td>
-              <td>{c.lastDmDate ? new Date(c.lastDmDate).toLocaleDateString() : "Never"}</td>
+              <td>{c.lastDmDate ? formatDate(c.lastDmDate, timeZone) : "Never"}</td>
               <td>{c.dmCountLast30Days}</td>
               <td>{c.backupPullCountLast90Days}</td>
               <td>
