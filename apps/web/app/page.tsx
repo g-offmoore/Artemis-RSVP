@@ -1,234 +1,112 @@
 import Link from "next/link";
-import {
-  ArrowRight,
-  CalendarDays,
-  Repeat,
-  Settings,
-  ShieldCheck,
-  UsersRound,
-} from "lucide-react";
-import {
-  artemisApi,
-  EventSummary,
-  GuildSettings,
-  GuildSummary,
-} from "../src/lib/artemis-api";
-import { guildAccessMessage, requireSession } from "../src/lib/auth";
+import { ArrowRight, Repeat } from "lucide-react";
+import { artemisApi, EventSummary, GuildSettings, GuildSummary } from "../src/lib/artemis-api";
+import { requireSession } from "../src/lib/auth";
+import { formatDate, formatRange, relativeTime } from "../src/lib/format";
 import { EventCreateForm } from "./event-create-form";
+import { EventTable } from "./ui/event-table";
+import { StatusTag } from "./ui/status-tag";
 
-export default async function DashboardPage() {
+export const metadata = { title: "Today" };
+
+type NeedsYou = { id: string; href: string; title: string; when: string; word: string; why: string };
+
+export default async function TodayPage() {
   const session = await requireSession();
   const guildId = session.activeGuildId;
   const [events, settings, allGuilds] = await Promise.all([
     artemisApi<EventSummary[]>(`/api/v1/events?guildId=${guildId}`, { guildId }),
-    artemisApi<GuildSettings>(
-      `/api/v1/guild-settings?guildId=${guildId}`,
-      { guildId },
-    ).catch(() => null),
+    artemisApi<GuildSettings>(`/api/v1/guild-settings?guildId=${guildId}`, { guildId }).catch(() => null),
     artemisApi<GuildSummary[]>("/api/v1/guilds").catch(() => [] as GuildSummary[]),
   ]);
 
-  // Filter guild directory to only guilds this session is authorized to create events in.
+  // Only servers this session can create events in.
   const authorizedGuilds = session.isPlatformAdmin
     ? allGuilds
     : allGuilds.filter((g) => session.guilds.some((sg) => sg.guildId === g.guildId));
 
-  const roleAccessMessage = guildAccessMessage(settings);
+  const timeZone = settings?.defaultTimezone ?? process.env.ARTEMIS_EVENT_TIME_ZONE ?? "America/New_York";
+  const now = Date.now();
+  const upcoming = events
+    .filter((e) => e.status !== "CANCELLED" && new Date(e.endAt ?? e.startAt).getTime() >= now)
+    .sort((a, b) => a.startAt.localeCompare(b.startAt));
 
-  const totalParticipants = events.reduce(
-    (sum, event) => sum + (event._count?.participants ?? 0),
-    0,
-  );
-  const totalTables = events.reduce(
-    (sum, event) => sum + (event._count?.tables ?? 0),
-    0,
-  );
+  // Things only an organizer can move forward, soonest first.
+  const needsYou: NeedsYou[] = [];
+  for (const e of upcoming) {
+    const base = { href: `/events/${e.id}`, title: e.title, when: formatRange(e.startAt, e.endAt, timeZone) };
+    if (e.publishLastError) {
+      needsYou.push({ ...base, id: `${e.id}-publish`, word: "Failed", why: `Scheduled post failed: ${e.publishLastError}` });
+    } else if (e.status === "DRAFT") {
+      needsYou.push({
+        ...base,
+        id: `${e.id}-draft`,
+        word: "Draft",
+        why: e.publishAt
+          ? `Posts on its own ${formatDate(e.publishAt, timeZone)}.`
+          : `Not posted. Nobody can sign up yet. Starts ${relativeTime(e.startAt, now)}.`,
+      });
+    } else if (!e.messageId) {
+      needsYou.push({ ...base, id: `${e.id}-post`, word: "Not posted", why: "Made by a series. Post it so people can sign up." });
+    }
+  }
 
   return (
     <>
       <section className="page-title">
         <div>
-          <h1>Event Operations</h1>
-          <p className="muted">
-            Upcoming event state, table coverage, and RSVP pressure.
-          </p>
+          <h1>Today</h1>
+          <p>{formatDate(new Date(now), timeZone)}</p>
         </div>
-      </section>
-
-      <section className="grid" aria-label="Summary metrics">
-        <div className="stat">
-          <CalendarDays size={20} />
-          <span className="muted">Upcoming events</span>
-          <strong>{events.length}</strong>
-        </div>
-        <div className="stat">
-          <UsersRound size={20} />
-          <span className="muted">Expected participants</span>
-          <strong>{totalParticipants}</strong>
-        </div>
-        <div className="stat">
-          <span className="muted">Registered tables</span>
-          <strong>{totalTables}</strong>
-        </div>
-      </section>
-
-      <section className="section-panel" aria-label="Quick actions">
-        <div className="section-heading">
-          <div>
-            <h2>Quick Actions</h2>
-            <p className="muted">
-              Common admin tasks to get your scheduling workflow started.
-            </p>
-          </div>
-        </div>
-        <div className="quick-actions">
-          <Link className="action-card" href="#create-event">
-            <CalendarDays size={18} />
-            <strong>Create one-time event</strong>
-          </Link>
-          <Link className="action-card" href="/series/new">
-            <Repeat size={18} />
-            <strong>Create recurring series</strong>
-          </Link>
-          <Link className="action-card" href="/calendar">
-            <ArrowRight size={18} />
-            <strong>Open calendar</strong>
-          </Link>
-          <Link className="action-card" href="/settings">
-            <Settings size={18} />
-            <strong>Configure default channel/timezone</strong>
-          </Link>
-        </div>
-      </section>
-
-      <section className="section-panel" aria-label="Ambassador management">
-        <div className="section-heading">
-          <div>
-            <h2>Ambassador Management</h2>
-            <p className="muted">
-              Assign, track, and maintain ambassador profiles used for table
-              planning.
-            </p>
-          </div>
-          <Link className="button secondary" href="/ambassadors">
-            Open Ambassador Tools <ArrowRight size={16} />
-          </Link>
-        </div>
-        <p className="muted role-note">
-          <ShieldCheck size={16} />
-          {roleAccessMessage}
-        </p>
-      </section>
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          gap: "1rem",
-          flexWrap: "wrap",
-        }}
-      >
-        <div id="create-event" style={{ flex: 1, minWidth: "18rem" }}>
-          <EventCreateForm
-            defaultGuildId={guildId}
-            defaultChannelId={
-              settings?.defaultEventChannelId ??
-              process.env.DISCORD_EVENT_CHANNEL_ID
-            }
-            defaultTimezone={
-              settings?.defaultTimezone ??
-              process.env.ARTEMIS_EVENT_TIME_ZONE ??
-              "America/New_York"
-            }
-            authorizedGuilds={authorizedGuilds}
-          />
-        </div>
-        <aside
-          className="section-panel"
-          aria-label="Recurring event call to action"
-        >
-          <h3 style={{ marginTop: 0 }}>Need a recurring event?</h3>
-          <p className="muted">
-            Build a weekly series template and generate the next occurrences in
-            one click.
-          </p>
+        <div className="page-actions">
           <Link className="button secondary" href="/series/new">
-            <Repeat size={16} />
-            Recurring event
-          </Link>
-        </aside>
-      </div>
-
-      <section id="calendar" className="section-panel">
-        <div className="section-heading">
-          <div>
-            <h2>Calendar</h2>
-            <p className="muted">
-              View upcoming schedules and fill in event coverage gaps.
-            </p>
-          </div>
-          <Link className="button secondary" href="/calendar">
-            Open full calendar
+            <Repeat size={16} aria-hidden />
+            New series
           </Link>
         </div>
       </section>
 
-      <h2 id="upcoming-events">Upcoming Events</h2>
-      {events.length === 0 && (
-        <section className="empty-state-card">
-          <h3>Get started with event operations</h3>
-          <p className="muted">
-            Use quick actions above to create an event, set up recurring series,
-            and configure defaults.
-          </p>
-          <div className="empty-state-actions">
-            <Link className="button" href="#create-event">
-              Create one-time event
-            </Link>
-            <Link className="button secondary" href="/series/new">
-              Create recurring series
-            </Link>
-          </div>
-        </section>
-      )}
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Event</th>
-            <th>Game</th>
-            <th>Status</th>
-            <th>When</th>
-            <th>Participants</th>
-            <th>Tables</th>
-          </tr>
-        </thead>
-        <tbody>
-          {events.map((event) => (
-            <tr key={event.id}>
-              <td>
-                <Link href={`/events/${event.id}`}>{event.title}</Link>
-                <div className="muted">{event.id}</div>
-              </td>
-              <td>{event.gameSystem}</td>
-              <td>
-                <span className="status">{event.status}</span>
-              </td>
-              <td>{new Date(event.startAt).toLocaleString()}</td>
-              <td>{event._count?.participants ?? 0}</td>
-              <td>{event._count?.tables ?? 0}</td>
-            </tr>
-          ))}
-          {events.length === 0 && (
-            <tr>
-              <td colSpan={6} className="muted">
-                No events yet. Create your first event above, then use{" "}
-                <Link href="/ambassadors">Ambassadors</Link> to register
-                available DMs before table assignments.
-              </td>
-            </tr>
-          )}
-        </tbody>
-      </table>
+      <section aria-labelledby="needs-you-heading" className="subsection first">
+        <h2 id="needs-you-heading">Needs you</h2>
+        {needsYou.length === 0 ? (
+          <p className="empty-state">Nothing is waiting on you. Upcoming events are posted.</p>
+        ) : (
+          <ul className="needs-list">
+            {needsYou.map((item) => (
+              <li key={item.id}>
+                <Link href={item.href}>
+                  <span className="needs-main">
+                    <strong>{item.title}</strong>
+                    <span className="muted">{item.when}</span>
+                  </span>
+                  <span className="needs-why">
+                    <StatusTag tone={item.word === "Failed" ? "danger" : "warn"}>{item.word}</StatusTag>
+                    <span>{item.why}</span>
+                  </span>
+                  <ArrowRight size={16} aria-hidden className="needs-go" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="coming-up-heading" className="subsection">
+        <div className="section-heading">
+          <h2 id="coming-up-heading">Coming up</h2>
+          <Link href="/events">All events</Link>
+        </div>
+        <EventTable events={events} timeZone={timeZone} now={now} limit={6} showPast={false} />
+      </section>
+
+      <div id="create-event" className="subsection">
+        <EventCreateForm
+          defaultGuildId={guildId}
+          defaultChannelId={settings?.defaultEventChannelId ?? process.env.DISCORD_EVENT_CHANNEL_ID}
+          defaultTimezone={timeZone}
+          authorizedGuilds={authorizedGuilds}
+        />
+      </div>
     </>
   );
 }
