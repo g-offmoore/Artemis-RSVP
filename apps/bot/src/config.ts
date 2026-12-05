@@ -8,7 +8,9 @@ const configSchema = z.object({
   DISCORD_TOKEN: z.string().min(1),
   API_URL: z.string().url().default("http://api:3000"),
   INTERNAL_API_TOKEN: optionalString,
-  DISCORD_OPS_WEBHOOK_URL: optionalUrl
+  DISCORD_OPS_WEBHOOK_URL: optionalUrl,
+  // Dashboard address for "Open in dashboard" on the Manage event card.
+  WEB_APP_URL: optionalUrl
 });
 
 export type BotConfig = z.infer<typeof configSchema>;

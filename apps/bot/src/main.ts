@@ -1,10 +1,12 @@
 import {
   ActionRowBuilder,
+  ApplicationCommandType,
   ButtonBuilder,
   ButtonStyle,
   ChannelType,
   ChatInputCommandInteraction,
   Client,
+  ContextMenuCommandBuilder,
   EmbedBuilder,
   Events,
   GatewayIntentBits,
@@ -37,11 +39,13 @@ import {
   parseEventDateTimeParts,
   signupPanelButtons,
   signupPanelText,
+  withManageRow,
 } from "@artemis/domain";
 import pino from "pino";
 import { ArtemisApi, ArtemisApiError, withGuildContext } from "./api.js";
 import { loadConfig } from "./config.js";
 import { runDiscordOpsCheck } from "./discord-ops.js";
+import { createManageEvent } from "./manage-event.js";
 import { isEventStaff, STAFF_ONLY_MESSAGE, StaffRoleSettings } from "./staff-access.js";
 
 const config = loadConfig();
@@ -90,6 +94,17 @@ const logger = pino({
   serializers: { error: pino.stdSerializers.err },
 });
 const api = new ArtemisApi(config);
+// Staff "Manage event" card (manage-event.ts). Every handler re-checks staff.
+const manage = createManageEvent({
+  api,
+  isStaff: checkEventStaff,
+  timeZone: getGuildTimezone,
+  webAppUrl: config.WEB_APP_URL,
+  userFacingError,
+  formatAssignmentResult,
+  logger,
+});
+const MANAGE_EVENT_COMMAND = "Manage event";
 const client = new Client({
   intents: [
     GatewayIntentBits.Guilds,
@@ -129,6 +144,16 @@ client.on("interactionCreate", async (interaction) => {
         return;
       }
 
+      if (interaction.isAutocomplete()) {
+        if (interaction.commandName === "event") await manage.autocompleteEvents(interaction);
+        return;
+      }
+
+      if (interaction.isMessageContextMenuCommand()) {
+        if (interaction.commandName === MANAGE_EVENT_COMMAND) await manage.handleMessageCommand(interaction);
+        return;
+      }
+
       if (interaction.isButton()) {
         await handleButton(interaction);
         return;
@@ -136,6 +161,11 @@ client.on("interactionCreate", async (interaction) => {
 
       if (interaction.isUserSelectMenu()) {
         await handleUserSelectMenu(interaction);
+        return;
+      }
+
+      if (interaction.isStringSelectMenu()) {
+        await manage.handleComponent(interaction);
         return;
       }
 
@@ -208,6 +238,18 @@ function buildCommands() {
     )
     .addSubcommand((subcommand) =>
       subcommand
+        .setName("edit")
+        .setDescription("Edit an event privately: time, details, tables, reminders")
+        .addStringOption((option) =>
+          option
+            .setName("event")
+            .setDescription("Start typing the event name")
+            .setRequired(true)
+            .setAutocomplete(true),
+        ),
+    )
+    .addSubcommand((subcommand) =>
+      subcommand
         .setName("cancel")
         .setDescription("Cancel an event")
         .addStringOption((option) =>
@@ -269,7 +311,14 @@ function buildCommands() {
         ),
     );
 
-  return [eventCommand.toJSON(), eventsCommand.toJSON(), opsCommand.toJSON()];
+  // Staff: right-click a post, Apps, Manage event. Hidden like /event, and
+  // the card it opens is private, so members never see an edit control.
+  const manageEventCommand = new ContextMenuCommandBuilder()
+    .setName(MANAGE_EVENT_COMMAND)
+    .setType(ApplicationCommandType.Message)
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents);
+
+  return [eventCommand.toJSON(), eventsCommand.toJSON(), opsCommand.toJSON(), manageEventCommand.toJSON()];
 }
 
 /**
@@ -459,6 +508,11 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
     return;
   }
 
+  if (subcommand === "edit") {
+    await manage.handleEditCommand(interaction);
+    return;
+  }
+
   if (subcommand === "cancel") {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const id = interaction.options.getString("id", true);
@@ -480,6 +534,7 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
 
 async function handleButton(interaction: Interaction & { customId: string }) {
   if (!interaction.isButton()) return;
+  if (await manage.handleComponent(interaction)) return;
   const [action, eventId, category] = interaction.customId.split(":");
 
   // P03: confirm or discard a natural-language event preview. Only the
@@ -1033,6 +1088,7 @@ async function handleButton(interaction: Interaction & { customId: string }) {
 
 async function handleUserSelectMenu(interaction: Interaction) {
   if (!interaction.isUserSelectMenu()) return;
+  if (await manage.handleComponent(interaction)) return;
   const parts = interaction.customId.split(":");
 
   if (parts[0] === "guest-select") {
@@ -1112,6 +1168,7 @@ async function handleUserSelectMenu(interaction: Interaction) {
 
 async function handleModal(interaction: Interaction & { customId: string }) {
   if (!interaction.isModalSubmit()) return;
+  if (await manage.handleModal(interaction)) return;
   const [action, eventId] = interaction.customId.split(":");
 
   if (action === "guest-name-modal") {
@@ -1288,14 +1345,27 @@ function memberDisplayName(interaction: { member: unknown; user: { username: str
 }
 
 async function renderSignupPanel(
-  interaction: { editReply: (options: any) => Promise<unknown> },
+  interaction: {
+    editReply: (options: any) => Promise<unknown>;
+    guildId?: string | null;
+    member?: unknown;
+    memberPermissions?: { has(permission: bigint): boolean } | null;
+  },
   view: SignupView,
   notice?: string,
 ) {
   const body = signupPanelText(view, (iso) => `${discordTimestamp(iso, "f")} (${discordTimestamp(iso, "R")})`);
+  const rows = signupPanelButtons(view);
+  // The panel is ephemeral (only the clicker sees it), so staff get a
+  // "Manage event" row here without members ever seeing an edit control.
+  const staff = await checkEventStaff({
+    guildId: interaction.guildId ?? null,
+    member: interaction.member,
+    memberPermissions: interaction.memberPermissions ?? null,
+  });
   await interaction.editReply({
     content: notice ? `${notice}\n\n${body}` : body,
-    components: discordRows(signupPanelButtons(view)),
+    components: discordRows(staff ? withManageRow(rows, view.eventId) : rows),
   });
 }
 

@@ -156,6 +156,29 @@ export class ArtemisApi {
     });
   }
 
+  /** Staff edit from the Manage event card; the API refreshes a posted post. */
+  async updateEvent(eventId: string, body: Record<string, unknown> & { actorDiscordId: string }) {
+    return this.request(`/api/v1/events/${eventId}`, { method: "PATCH", body });
+  }
+
+  async updateTable(
+    eventId: string,
+    tableId: string,
+    body: { actorDiscordId: string; title?: string; softCap?: number; hardCap?: number },
+  ) {
+    return this.request(`/api/v1/events/${eventId}/tables/${encodeURIComponent(tableId)}`, {
+      method: "PATCH",
+      body,
+    });
+  }
+
+  async lockAssignments(eventId: string, actorDiscordId: string) {
+    return this.request(`/api/v1/events/${eventId}/assignments/lock`, {
+      method: "POST",
+      body: { actorDiscordId, reason: "Locked from Discord" },
+    });
+  }
+
   async runAssignments(eventId: string, actorDiscordId: string) {
     return this.request(`/api/v1/events/${eventId}/assignments/run`, {
       method: "POST",

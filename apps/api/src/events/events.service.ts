@@ -16,6 +16,7 @@ import {
   guestUpdateSchema,
   rsvpCreateSchema,
   tableCreateSchema,
+  tableUpdateSchema,
   type AssignmentResult,
   type EligibilityRuleInput,
   type SignupRole,
@@ -1287,6 +1288,43 @@ export class EventsService {
     // F04: table hosts get the event role and thread access too.
     void this.discordRole.syncMembership(eventId, input.ambassadorDiscordId);
     return savedTable;
+  }
+
+  // Staff change a table's name or size (Discord "Manage event" card). Seats
+  // already given out stay; the next seating run uses the new size.
+  async updateTable(eventId: string, tableId: string, raw: unknown) {
+    const input = tableUpdateSchema.parse(raw);
+    const table = await this.prisma.client.eventTable.findFirst({
+      where: { id: tableId, eventId, status: { not: "CANCELLED" } },
+      include: { event: { select: { guildId: true, status: true } } },
+    });
+    if (!table) throw new NotFoundException("That table isn't part of this event any more.");
+    if (table.event.status === "CANCELLED") throw new ForbiddenException("This event has been cancelled.");
+
+    const softCap = input.softCap ?? table.softCap;
+    const hardCap = input.hardCap ?? table.hardCap;
+    if (hardCap < softCap) {
+      throw new BadRequestException("Maximum size must be at least the preferred size.");
+    }
+    const data = {
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      softCap,
+      hardCap,
+    };
+    return this.prisma.client.$transaction(async (tx) => {
+      const updated = await tx.eventTable.update({ where: { id: table.id }, data });
+      await tx.auditLog.create({
+        data: {
+          guildId: table.event.guildId,
+          eventId,
+          actorDiscordId: input.actorDiscordId,
+          action: "table.updated",
+          beforeValue: { title: table.title, softCap: table.softCap, hardCap: table.hardCap },
+          afterValue: data,
+        },
+      });
+      return updated;
+    });
   }
 
   // ─── Assignment ───────────────────────────────────────────────────────────

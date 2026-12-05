@@ -567,6 +567,16 @@ export const tableCreateSchema = z
   });
 export type TableCreateInput = z.infer<typeof tableCreateSchema>;
 
+// Staff editing a table from Discord's "Manage event" card or the dashboard:
+// its name and size only. The host and type stay as they are.
+export const tableUpdateSchema = z.object({
+  actorDiscordId: z.string().min(1),
+  title: z.string().trim().min(1).max(120).optional(),
+  softCap: z.coerce.number().int().min(1).max(20).optional(),
+  hardCap: z.coerce.number().int().min(1).max(20).optional(),
+});
+export type TableUpdateInput = z.infer<typeof tableUpdateSchema>;
+
 // TODO(product-feedback): Table/GM signup should derive capacity from
 // configured per-system defaults while allowing authorized per-occurrence
 // overrides for the chosen system, category, campaign, and table.
