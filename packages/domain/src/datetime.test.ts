@@ -135,4 +135,11 @@ describe("guildSettingsUpdateSchema", () => {
     const parsed = guildSettingsUpdateSchema.safeParse({});
     expect(parsed.success).toBe(true);
   });
+
+  // Live test 2026-12-05: the dashboard sends null for an empty feedback URL.
+  it("treats a null or blank feedback URL as clearing it", () => {
+    expect(guildSettingsUpdateSchema.parse({ feedbackFormUrl: null }).feedbackFormUrl).toBeNull();
+    expect(guildSettingsUpdateSchema.parse({ feedbackFormUrl: "  " }).feedbackFormUrl).toBeNull();
+    expect(guildSettingsUpdateSchema.safeParse({ feedbackFormUrl: "not a url" }).success).toBe(false);
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { FormEvent, useActionState, useEffect, useRef, useState } from "react";
 import { GuildSettings, RoleChoice } from "../../src/lib/artemis-api";
 import { RoleField } from "./role-field";
 import { updateSettingsAction, ActionState } from "../actions";
@@ -30,6 +30,14 @@ export function SettingsForm({
   const [channels, setChannels] = useState<ChannelOption[]>([]);
   const [channelsLoaded, setChannelsLoaded] = useState(false);
   const [selectedChannelId, setSelectedChannelId] = useState(settings?.defaultEventChannelId ?? "");
+  // Controlled so a failed save keeps what was typed and ticked: React resets
+  // uncontrolled fields after a form action, and "Retry save" then saved the
+  // old values (live test 2026-12-05).
+  const [timezoneValue, setTimezoneValue] = useState(settings?.defaultTimezone ?? "America/New_York");
+  const [dmsOn, setDmsOn] = useState(settings?.attendeeDmsEnabled ?? false);
+  const [nativeOn, setNativeOn] = useState(settings?.nativeEventsEnabled ?? false);
+  const [cleanupDays, setCleanupDays] = useState(String(settings?.temporaryRoleCleanupDays ?? 30));
+  const [feedbackUrl, setFeedbackUrl] = useState(settings?.feedbackFormUrl ?? "");
 
   useEffect(() => {
     fetch(`/api/guilds/${guildId}/channels`)
@@ -80,11 +88,19 @@ export function SettingsForm({
     return "";
   };
 
-  const onSubmit = () => {
-    if (!canEdit) return;
+  const onSubmit = (event: FormEvent<HTMLFormElement>) => {
+    if (!canEdit) {
+      event.preventDefault();
+      return;
+    }
     const message = validateForm();
     setValidationMessage(message);
-    if (message) return;
+    // Without preventDefault the action still ran, so these checks never
+    // stopped a save (live test 2026-12-05).
+    if (message) {
+      event.preventDefault();
+      return;
+    }
     setLastAttemptedAt(new Date().toISOString());
     setToast(null);
   };
@@ -109,7 +125,8 @@ export function SettingsForm({
         <label>Default Timezone</label>
         <input
           name="defaultTimezone"
-          defaultValue={settings?.defaultTimezone ?? "America/New_York"}
+          value={timezoneValue}
+          onChange={(e) => setTimezoneValue(e.target.value)}
           placeholder="America/New_York"
           required
           readOnly={!canEdit}
@@ -168,7 +185,8 @@ export function SettingsForm({
           <input
             name="attendeeDmsEnabled"
             type="checkbox"
-            defaultChecked={settings?.attendeeDmsEnabled ?? false}
+            checked={dmsOn}
+            onChange={(e) => setDmsOn(e.target.checked)}
             disabled={!canEdit}
           />
           Send signup confirmations and event reminders by DM
@@ -186,7 +204,8 @@ export function SettingsForm({
           <input
             name="nativeEventsEnabled"
             type="checkbox"
-            defaultChecked={settings?.nativeEventsEnabled ?? false}
+            checked={nativeOn}
+            onChange={(e) => setNativeOn(e.target.checked)}
             disabled={!canEdit}
           />
           Also list events in Discord&apos;s Events tab
@@ -207,7 +226,8 @@ export function SettingsForm({
           type="number"
           min={1}
           max={90}
-          defaultValue={settings?.temporaryRoleCleanupDays ?? 30}
+          value={cleanupDays}
+          onChange={(e) => setCleanupDays(e.target.value)}
           readOnly={!canEdit}
         />
       </div>
@@ -215,13 +235,16 @@ export function SettingsForm({
         <label>Feedback Form URL</label>
         <input
           name="feedbackFormUrl"
-          defaultValue={settings?.feedbackFormUrl ?? ""}
+          value={feedbackUrl}
+          onChange={(e) => setFeedbackUrl(e.target.value)}
           placeholder="https://forms.gle/..."
           readOnly={!canEdit}
         />
       </div>
 
-      <p className="muted">
+      {/* The server renders this in UTC and the browser in local time; the
+          mismatch threw React error #418 on every load. */}
+      <p className="muted" suppressHydrationWarning>
         Last settings update: {settings?.updatedAt ? new Date(settings.updatedAt).toLocaleString() : "Not yet recorded"}
         {" "}by {settings?.updatedByDiscordId ?? "unknown user"}.
       </p>

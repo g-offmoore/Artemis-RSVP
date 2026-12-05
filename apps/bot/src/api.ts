@@ -219,14 +219,16 @@ export class ArtemisApi {
     const response = await fetch(`${this.config.API_URL}${path}`, {
       method: options.method ?? "GET",
       headers: {
-        "content-type": "application/json",
+        // Only with a body: Fastify rejects an empty body sent as JSON, which
+        // broke every body-less POST/DELETE (onboarding, draft confirm, cancel).
+        ...(options.body !== undefined ? { "content-type": "application/json" } : {}),
         ...(this.config.INTERNAL_API_TOKEN
           ? { "x-artemis-token": this.config.INTERNAL_API_TOKEN }
           : {}),
         ...(currentGuildId ? { "x-artemis-guild-id": currentGuildId } : {}),
         ...options.headers,
       },
-      body: options.body ? JSON.stringify(options.body) : undefined,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
     });
 
     if (!response.ok) {
