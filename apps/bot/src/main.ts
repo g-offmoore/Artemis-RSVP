@@ -33,6 +33,7 @@ import {
   capitalize,
   wordingFor,
   parseBackupDmCustomId,
+  parseWaitlistOfferCustomId,
   parseEventDateTimeParts,
   signupPanelButtons,
   signupPanelText,
@@ -976,6 +977,44 @@ async function handleButton(interaction: Interaction & { customId: string }) {
         ? `Your current table assignment is **${table.title}**. Staff may adjust assignments before the event locks.`
         : "You do not have a table assignment yet.",
     });
+    return;
+  }
+
+  // Q03: Claim / No thanks on a waitlist seat offer DM. A DM has no guild,
+  // so the offer's guild rides in the button id.
+  const offerButton = parseWaitlistOfferCustomId(interaction.customId);
+  if (offerButton) {
+    await interaction.deferUpdate();
+    try {
+      if (offerButton.action === "decline") {
+        await withGuildContext(offerButton.guildId, () =>
+          api.answerWaitlistOffer(offerButton.offerId, "decline", interaction.user.id),
+        );
+        await interaction.editReply({
+          content: "Okay, the seat goes to the next person waiting. You're still signed up for the event.",
+          components: [],
+        });
+        return;
+      }
+      const result = (await withGuildContext(offerButton.guildId, () =>
+        api.answerWaitlistOffer(offerButton.offerId, "claim", interaction.user.id),
+      )) as { status: string; tableTitle?: string; eventTitle?: string; reason?: string };
+      const content =
+        result.status === "CLAIMED"
+          ? `✅ You're in. You have a seat at **${result.tableTitle}** for **${result.eventTitle}**.`
+          : result.status === "ALREADY_CLAIMED"
+            ? `You already have this seat at **${result.tableTitle}**.`
+            : result.status === "EXPIRED"
+              ? "Sorry, this offer ran out and the seat went to the next person. You're still on the waitlist."
+              : `Sorry, this seat isn't available any more: ${result.reason ?? "it was taken back"}. You're still on the waitlist.`;
+      await interaction.editReply({ content, components: [] });
+    } catch (err) {
+      logger.warn({ err, offerId: offerButton.offerId }, "Waitlist offer answer failed");
+      await interaction.followUp({
+        content: "Something went wrong saving your answer. Please try again in a moment.",
+        flags: MessageFlags.Ephemeral,
+      });
+    }
     return;
   }
 

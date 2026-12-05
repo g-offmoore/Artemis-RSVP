@@ -12,6 +12,12 @@ export class EventSeriesController {
     return this.series.create(body);
   }
 
+  // Q02: preview a recurrence spec (guildId in the body is scope-checked).
+  @Post("recurrence-preview")
+  preview(@Body() body: unknown) {
+    return this.series.previewSpec(body);
+  }
+
   @Get()
   list(@Query("guildId") guildId: string) {
     return this.series.list(guildId);
@@ -25,6 +31,18 @@ export class EventSeriesController {
   @Post(":id/generate")
   generate(@Param("id") id: string, @Body() body: unknown) {
     return this.series.generate(id, body);
+  }
+
+  // Q02: next slots Generate would create; read-only.
+  @Get(":id/upcoming-slots")
+  upcomingSlots(@Param("id") id: string, @Query("count") count?: string) {
+    return this.series.upcomingSlots(id, count ? Number(count) : undefined);
+  }
+
+  // Q02: edit schedule/template for new occurrences, or this and following.
+  @Patch(":id/schedule")
+  updateSchedule(@Param("id") id: string, @Body() body: unknown) {
+    return this.series.updateSchedule(id, body);
   }
 
   @Patch(":id/event-type")

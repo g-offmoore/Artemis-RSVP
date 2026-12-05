@@ -289,6 +289,8 @@ export async function createSeriesAction(
       valueOf(formData, "defaultChannelId") || process.env.DISCORD_EVENT_CHANNEL_ID || "";
     if (!defaultChannelId)
       return { ok: false, message: "Set DISCORD_EVENT_CHANNEL_ID or enter a channel ID." };
+    if (valueOf(formData, "scheduleBuilder") && !valueOf(formData, "recurrenceSpec"))
+      return { ok: false, message: "Fix the schedule first (see the message under it)." };
 
     const series = await artemisApi<{ id: string }>("/api/v1/series", {
       method: "POST",
@@ -297,7 +299,10 @@ export async function createSeriesAction(
         guildId,
         name: valueOf(formData, "name"),
         defaultChannelId,
-        recurrenceRule: `WEEKLY:${valueOf(formData, "weekday")}`,
+        // Q02: the schedule builder sends a full spec; old forms send a weekday.
+        ...(valueOf(formData, "recurrenceSpec")
+          ? { recurrenceSpec: JSON.parse(valueOf(formData, "recurrenceSpec")) }
+          : { recurrenceRule: `WEEKLY:${valueOf(formData, "weekday") || "FRI"}` }),
         defaultGameSystem: optionalValueOf(formData, "gameSystem"),
         defaultStartHour: parseInt(valueOf(formData, "startHour") || "18", 10),
         defaultStartMinute: parseInt(valueOf(formData, "startMinute") || "0", 10),
@@ -1196,4 +1201,52 @@ export async function unschedulePublishAction(
   }
   revalidatePath(`/events/${eventId}`);
   return { ok: true, message: "Automatic publish turned off." };
+}
+
+// ─── Q02: series schedule and template edits ────────────────────────────────
+
+export async function updateSeriesScheduleAction(
+  _state: ActionState = emptyState,
+  formData: FormData,
+): Promise<ActionState> {
+  const session = await requireSession();
+  const seriesId = valueOf(formData, "seriesId");
+  const scope = valueOf(formData, "scope") === "THIS_AND_FOLLOWING" ? "THIS_AND_FOLLOWING" : "TEMPLATE_ONLY";
+  const spec = valueOf(formData, "recurrenceSpec");
+  if (!spec) return { ok: false, message: "Fix the schedule first (see the message under it)." };
+
+  // Send only what changed, so "this and following" doesn't rewrite fields
+  // nobody touched.
+  const body: Record<string, unknown> = { actorDiscordId: session.discordUserId, scope };
+  if (scope === "THIS_AND_FOLLOWING") body.fromEventId = valueOf(formData, "fromEventId");
+  if (spec !== valueOf(formData, "orig_spec")) body.recurrenceSpec = JSON.parse(spec);
+  if (valueOf(formData, "title") !== valueOf(formData, "orig_title")) body.defaultTitle = valueOf(formData, "title");
+  if (valueOf(formData, "gameSystem") !== valueOf(formData, "orig_gameSystem"))
+    body.defaultGameSystem = valueOf(formData, "gameSystem");
+  if (valueOf(formData, "description") !== valueOf(formData, "orig_description"))
+    body.defaultDescription = valueOf(formData, "description") || null;
+  if (valueOf(formData, "time") !== valueOf(formData, "orig_time")) {
+    const [h, m] = valueOf(formData, "time").split(":").map((x) => parseInt(x, 10));
+    body.defaultStartHour = h;
+    body.defaultStartMinute = m;
+  }
+  if (valueOf(formData, "duration") !== valueOf(formData, "orig_duration"))
+    body.defaultDurationMinutes = parseInt(valueOf(formData, "duration"), 10);
+
+  try {
+    const result = await artemisApi<{ revision: number; applied: number; skippedDetached: number }>(
+      `/api/v1/series/${seriesId}/schedule`,
+      { method: "PATCH", guildId: session.activeGuildId, body },
+    );
+    revalidatePath(`/series/${seriesId}`);
+    if (scope === "TEMPLATE_ONLY") return { ok: true, message: "Saved. New events will use these settings." };
+    return {
+      ok: true,
+      message:
+        `Saved and updated ${result.applied} event${result.applied === 1 ? "" : "s"}.` +
+        (result.skippedDetached ? ` ${result.skippedDetached} edited on their own were left as they are.` : ""),
+    };
+  } catch (error) {
+    return { ok: false, message: actionErrorMessage(error) };
+  }
 }

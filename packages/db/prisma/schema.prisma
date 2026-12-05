@@ -330,6 +330,13 @@ model EventSeries {
   // child events afterward, so deleting/rescheduling an occurrence can't shift
   // the cadence of the rest of the series.
   recurrenceAnchorAt             DateTime?
+  // Q02: versioned recurrence spec (see @artemis/domain recurrence.ts). When
+  // set it wins over recurrenceRule, which then reads "SPEC". Null means a
+  // legacy WEEKLY rule, read through legacySpec().
+  recurrenceSpec                 Json?
+  // Bumped on every schedule/template edit; occurrences record the revision
+  // that made or last updated them.
+  recurrenceRevision             Int                       @default(1)
   signupOpenHoursBefore          Int                       @default(168)
   signupCloseHoursBefore         Int                       @default(1)
   defaultRoleCleanupDays         Int                       @default(7)
@@ -448,6 +455,11 @@ model Event {
   createdAt                      DateTime                 @default(now())
   updatedAt                      DateTime                 @updatedAt
   nativeEventMirror              NativeEventMirror?
+  // Q02: series template revision this occurrence follows, and whether staff
+  // edited this occurrence on its own (then "this and following" edits skip it).
+  seriesRevision                 Int?
+  seriesDetached                 Boolean                  @default(false)
+  waitlistOffers                 WaitlistOffer[]
 
   @@unique([seriesId, occurrenceKey])
   @@index([guildId, startAt])
@@ -542,6 +554,7 @@ model EventTable {
   feedbackRequests    FeedbackRequest[]
   createdAt           DateTime           @default(now())
   updatedAt           DateTime           @updatedAt
+  waitlistOffers      WaitlistOffer[]
 
   @@index([eventId, status])
 }
@@ -568,6 +581,7 @@ model RSVP {
   participants         EventParticipant[]
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
+  waitlistOffers       WaitlistOffer[]
 
   @@unique([eventId, primaryDiscordUserId])
   @@index([eventId, status])
@@ -917,6 +931,45 @@ model NativeEventMirror {
   updatedAt     DateTime  @updatedAt
 
   @@index([guildId])
+}
+
+enum WaitlistOfferStatus {
+  PENDING
+  CLAIMED
+  DECLINED
+  EXPIRED
+  INVALIDATED
+}
+
+// Q03: a seat offered to a waiting party after seating is locked. A PENDING
+// offer holds partySize seats at its group until claimed, declined, expired
+// or invalidated. Offers are made and claimed under the event row lock, so
+// two offers never hold the same seat and two claims never take one.
+model WaitlistOffer {
+  id             String              @id @default(cuid())
+  guildId        String
+  eventId        String
+  event          Event               @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  eventTableId   String
+  eventTable     EventTable          @relation(fields: [eventTableId], references: [id], onDelete: Cascade)
+  rsvpId         String
+  rsvp           RSVP                @relation(fields: [rsvpId], references: [id], onDelete: Cascade)
+  discordUserId  String
+  partySize      Int
+  status         WaitlistOfferStatus @default(PENDING)
+  expiresAt      DateTime
+  notifiedAt     DateTime?
+  notifyAttempts Int                 @default(0)
+  lastError      String?
+  resolvedAt     DateTime?
+  // Why an offer stopped being valid, in plain words for staff.
+  reason         String?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([eventId, status])
+  @@index([status, expiresAt])
+  @@index([rsvpId])
 }
 
 model WeeklyDigest {

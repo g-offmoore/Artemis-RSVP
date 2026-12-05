@@ -18,7 +18,7 @@ export default async function NewSeriesPage() {
           <Link className="muted" href="/series">
             Back to series
           </Link>
-          <h1>New Weekly Series</h1>
+          <h1>New Series</h1>
         </div>
       </section>
 

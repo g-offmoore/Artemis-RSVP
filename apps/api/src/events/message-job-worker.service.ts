@@ -23,6 +23,7 @@ import { DiscordRoleService } from "./discord-role.service.js";
 import { WeeklyDigestService } from "./weekly-digest.service.js";
 import { ScheduledPublishService } from "./scheduled-publish.service.js";
 import { NativeEventsService } from "./native-events.service.js";
+import { WaitlistOffersService } from "./waitlist-offers.service.js";
 
 const JOB_NAME = "artemis.message-job-poll";
 
@@ -40,6 +41,7 @@ export class MessageJobWorkerService implements OnModuleInit {
     private readonly digests: WeeklyDigestService,
     private readonly scheduledPublish: ScheduledPublishService,
     private readonly nativeEvents: NativeEventsService,
+    private readonly waitlistOffers: WaitlistOffersService,
   ) {}
 
   async onModuleInit() {
@@ -119,6 +121,18 @@ export class MessageJobWorkerService implements OnModuleInit {
         }
       },
       (err) => this.logger.warn({ err }, "Failed during scheduled publish"),
+    );
+
+    // Q03: expire, re-check and make waitlist seat offers; send offer DMs.
+    await this.waitlistOffers.tick().then(
+      (r) => {
+        if (r.offered || r.expired || r.invalidated || r.notified) {
+          this.logger.log(
+            `Waitlist offers: offered=${r.offered} expired=${r.expired} invalidated=${r.invalidated} notified=${r.notified}`,
+          );
+        }
+      },
+      (err) => this.logger.warn({ err }, "Failed during waitlist offers"),
     );
 
     // Q04: keep Discord scheduled events in line with Artemis events.

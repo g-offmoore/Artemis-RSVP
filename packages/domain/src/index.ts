@@ -368,7 +368,10 @@ export const eventSeriesCreateSchema = z.object({
     .regex(
       /^WEEKLY:(MON|TUE|WED|THU|FRI|SAT|SUN)(:[12])?$/,
       "Only WEEKLY:<DAY> or WEEKLY:<DAY>:2 (biweekly) is supported, e.g. WEEKLY:FRI or WEEKLY:FRI:2",
-    ),
+    )
+    .optional(),
+  // Q02: a full recurrence spec. Send this or the legacy recurrenceRule.
+  recurrenceSpec: z.lazy(() => recurrenceSpecSchema).optional(),
   signupOpenHoursBefore: z.number().int().min(1).default(168),
   signupCloseHoursBefore: z.number().int().min(0).default(1),
   defaultRoleCleanupDays: z.number().int().min(1).default(7),
@@ -384,6 +387,8 @@ export const eventSeriesCreateSchema = z.object({
   attendeeReminderOffsetsMinutes: z.lazy(() => attendeeReminderOffsetsSchema).optional(),
   attendeeReminderText: z.lazy(() => attendeeReminderTextSchema).optional(),
   createdByDiscordId: z.string().min(1),
+}).refine((s) => Boolean(s.recurrenceRule) !== Boolean(s.recurrenceSpec), {
+  message: "Send either recurrenceRule or recurrenceSpec.",
 });
 export type EventSeriesCreateInput = z.infer<typeof eventSeriesCreateSchema>;
 
@@ -1320,6 +1325,7 @@ export function isDiscordNotFound(err: unknown): boolean {
 export * from "./signup-view.js";
 export * from "./attendee-messages.js";
 import { attendeeReminderOffsetsSchema, attendeeReminderTextSchema } from "./attendee-messages.js";
+import { recurrenceSpecSchema } from "./recurrence.js";
 export * from "./natural-time.js";
 export * from "./calendar.js";
 export * from "./event-kinds.js";
@@ -1327,3 +1333,5 @@ export * from "./csv.js";
 export * from "./weekly-digest.js";
 export * from "./native-event.js";
 export * from "./discord-permissions.js";
+export * from "./recurrence.js";
+export * from "./waitlist-offers.js";

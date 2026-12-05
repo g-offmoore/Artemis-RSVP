@@ -7,12 +7,18 @@ import {
   makeDateInTimezone,
   nextWeekdayDateInTimezone,
   parseRecurrenceRule,
-  calendarDaysBetweenInTimezone,
   cursorAfterOccurrenceKey,
   occurrenceKeyFor,
   parseOccurrenceKey,
   eventKindPreset,
+  legacySpec,
+  nextSlots,
+  recurrenceSpecSchema,
+  describeRecurrence,
+  type RecurrenceSpec,
 } from "@artemis/domain";
+import { z } from "zod";
+import { DiscordEventPostService } from "./discord-event-post.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { EventsService } from "./events.service.js";
 import { createEventType, resolveOwnedEventType } from "./event-type.util.js";
@@ -22,6 +28,7 @@ export class EventSeriesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
+    private readonly posts?: DiscordEventPostService,
   ) {}
 
   async create(body: unknown) {
@@ -38,7 +45,8 @@ export class EventSeriesService {
           eventTypeId: eventType.id,
           name: input.name,
           defaultChannelId: input.defaultChannelId,
-          recurrenceRule: input.recurrenceRule,
+          recurrenceRule: input.recurrenceSpec ? "SPEC" : input.recurrenceRule!,
+          ...(input.recurrenceSpec ? { recurrenceSpec: input.recurrenceSpec } : {}),
           signupOpenHoursBefore: input.signupOpenHoursBefore,
           signupCloseHoursBefore: input.signupCloseHoursBefore,
           defaultRoleCleanupDays: input.defaultRoleCleanupDays,
@@ -165,49 +173,25 @@ export class EventSeriesService {
     });
     if (!series) throw new NotFoundException("Series not found");
 
-    let weekday: string, intervalWeeks: 1 | 2;
-    try {
-      ({ weekday, intervalWeeks } = parseRecurrenceRule(series.recurrenceRule));
-    } catch {
-      throw new BadRequestException(`Invalid recurrence rule: ${series.recurrenceRule}`);
-    }
-    const targetDay = WEEKDAY_TO_JS[weekday];
-
     // Resolve the guild timezone once for the whole batch.
     const settings = await this.prisma.client.guildSettings.findUnique({
       where: { guildId: series.guildId },
       select: { defaultTimezone: true },
     });
-    const tz = settings?.defaultTimezone ?? "America/New_York";
+    const guildTz = settings?.defaultTimezone ?? "America/New_York";
 
     // Continue after the latest slot ever generated, including cancelled
     // tombstones and occurrences that were moved to another day. With no slots
-    // yet, start from now (today itself is excluded).
+    // yet, start after today.
     const latest = await this.prisma.client.event.findFirst({
       where: { seriesId: series.id, occurrenceKey: { not: null } },
       orderBy: { occurrenceKey: "desc" },
       select: { occurrenceKey: true },
     });
-    let cursor = latest?.occurrenceKey ? cursorAfterOccurrenceKey(latest.occurrenceKey, tz) : new Date();
-
-    // Biweekly parity is measured against a persisted anchor, never re-derived
-    // from existing events. It is set once with a conditional write so that
-    // concurrent first generations agree on one anchor.
-    let anchor = series.recurrenceAnchorAt;
-    if (intervalWeeks > 1 && !anchor) {
-      const first = nextWeekdayDateInTimezone(cursor, targetDay, tz);
-      const { year, month, day } = parseOccurrenceKey(occurrenceKeyFor(first, tz));
-      const candidate = makeDateInTimezone(year, month, day, series.defaultStartHour, series.defaultStartMinute, tz);
-      await this.prisma.client.eventSeries.updateMany({
-        where: { id: series.id, recurrenceAnchorAt: null },
-        data: { recurrenceAnchorAt: candidate },
-      });
-      const reread = await this.prisma.client.eventSeries.findUnique({
-        where: { id: series.id },
-        select: { recurrenceAnchorAt: true },
-      });
-      anchor = reread?.recurrenceAnchorAt ?? candidate;
-    }
+    const spec = await this.specFor(series, guildTz, latest?.occurrenceKey ?? null);
+    const tz = spec.timezone;
+    const afterKey = latest?.occurrenceKey ?? occurrenceKeyFor(new Date(), tz);
+    const slots = nextSlots(spec, afterKey, count);
 
     // Each occurrence gets its own independent EventType row, cloned from the
     // series' current signup-option values, so editing one occurrence later
@@ -233,19 +217,8 @@ export class EventSeriesService {
 
     const events: GenerateResult["events"] = [];
     let created = 0;
-    for (let i = 0; i < count; i++) {
-      // Next calendar day matching the recurrence weekday in the guild tz.
-      let occurrenceDate = nextWeekdayDateInTimezone(cursor, targetDay, tz);
-
-      // Biweekly: skip candidate weeks that don't share the anchor's parity.
-      if (intervalWeeks > 1 && anchor) {
-        while ((calendarDaysBetweenInTimezone(anchor, occurrenceDate, tz) / 7) % intervalWeeks !== 0) {
-          occurrenceDate = new Date(occurrenceDate.getTime() + 7 * 24 * 60 * 60 * 1000);
-        }
-      }
-      cursor = occurrenceDate;
-
-      const occurrenceKey = occurrenceKeyFor(occurrenceDate, tz);
+    for (const slot of slots) {
+      const occurrenceKey = slot.key;
       const { year, month, day } = parseOccurrenceKey(occurrenceKey);
       const startAt = makeDateInTimezone(year, month, day, series.defaultStartHour, series.defaultStartMinute, tz);
       const endAt = new Date(startAt.getTime() + series.defaultDurationMinutes * 60 * 1000);
@@ -268,11 +241,12 @@ export class EventSeriesService {
           {
             guildId: series.guildId,
             channelId: series.defaultChannelId,
-            title: series.defaultTitle || series.name,
+            // Q02: alternating programs set their own title and game.
+            title: slot.program?.title ?? (series.defaultTitle || series.name),
             description: series.defaultDescription ?? undefined,
             imageUrl: series.defaultImageUrl ?? undefined,
             eventType: eventTypeOverrides,
-            gameSystem: series.defaultGameSystem,
+            gameSystem: slot.program?.gameSystem ?? series.defaultGameSystem,
             capacity: series.defaultCapacity,
             startAt: startAt.toISOString(),
             endAt: endAt.toISOString(),
@@ -286,7 +260,7 @@ export class EventSeriesService {
             createdByDiscordId: series.createdByDiscordId,
             seriesId: series.id,
           },
-          { occurrenceKey },
+          { occurrenceKey, seriesRevision: series.recurrenceRevision },
         );
         events.push({ id: event.id, startAt: event.startAt, occurrenceKey, existing: false });
         created++;
@@ -299,7 +273,192 @@ export class EventSeriesService {
       }
     }
 
-    return { created, events };
+    return { created, events, ended: slots.length < count };
+  }
+
+  /** Q02: preview a spec before saving it. */
+  previewSpec(raw: unknown) {
+    const input = previewSchema.parse(raw);
+    return {
+      summary: describeRecurrence(input.recurrenceSpec),
+      slots: nextSlots(input.recurrenceSpec, occurrenceKeyFor(new Date(), input.recurrenceSpec.timezone), input.count),
+    };
+  }
+
+  /** Q02: what Generate would create next for this series. Changes nothing. */
+  async upcomingSlots(seriesId: string, count = 8) {
+    const series = await this.prisma.client.eventSeries.findUnique({ where: { id: seriesId } });
+    if (!series) throw new NotFoundException("Series not found");
+    const settings = await this.prisma.client.guildSettings.findUnique({
+      where: { guildId: series.guildId },
+      select: { defaultTimezone: true },
+    });
+    const latest = await this.prisma.client.event.findFirst({
+      where: { seriesId, occurrenceKey: { not: null } },
+      orderBy: { occurrenceKey: "desc" },
+      select: { occurrenceKey: true },
+    });
+    const spec = await this.specFor(series, settings?.defaultTimezone ?? "America/New_York", latest?.occurrenceKey ?? null, {
+      dryRun: true,
+    });
+    const after = latest?.occurrenceKey ?? occurrenceKeyFor(new Date(), spec.timezone);
+    return {
+      summary: describeRecurrence(spec),
+      spec,
+      revision: series.recurrenceRevision,
+      slots: nextSlots(spec, after, Math.min(Math.max(count, 1), 24)),
+    };
+  }
+
+  /**
+   * Q02: edit the schedule and template.
+   * - TEMPLATE_ONLY: only occurrences generated from now on use the change.
+   * - THIS_AND_FOLLOWING: also update occurrences already generated from
+   *   `fromEventId` on that have not started, are not cancelled, and that
+   *   staff have not edited on their own (detached ones keep their details).
+   * A new schedule pattern never moves or removes occurrences that already
+   * exist; it decides the slots generated after them.
+   */
+  async updateSchedule(seriesId: string, raw: unknown, now = new Date()) {
+    const input = scheduleUpdateSchema.parse(raw);
+    const series = await this.prisma.client.eventSeries.findUnique({ where: { id: seriesId } });
+    if (!series) throw new NotFoundException("Series not found");
+
+    let from: { startAt: Date } | null = null;
+    if (input.scope === "THIS_AND_FOLLOWING") {
+      from = await this.prisma.client.event.findFirst({
+        where: { id: input.fromEventId, seriesId },
+        select: { startAt: true },
+      });
+      if (!from) throw new NotFoundException("That occurrence is not part of this series");
+    }
+
+    const template = {
+      ...(input.defaultTitle !== undefined ? { defaultTitle: input.defaultTitle } : {}),
+      ...(input.defaultDescription !== undefined ? { defaultDescription: input.defaultDescription } : {}),
+      ...(input.defaultGameSystem !== undefined ? { defaultGameSystem: input.defaultGameSystem } : {}),
+      ...(input.defaultCapacity !== undefined ? { defaultCapacity: input.defaultCapacity } : {}),
+      ...(input.defaultStartHour !== undefined ? { defaultStartHour: input.defaultStartHour } : {}),
+      ...(input.defaultStartMinute !== undefined ? { defaultStartMinute: input.defaultStartMinute } : {}),
+      ...(input.defaultDurationMinutes !== undefined ? { defaultDurationMinutes: input.defaultDurationMinutes } : {}),
+    };
+    const updated = await this.prisma.client.eventSeries.update({
+      where: { id: seriesId },
+      data: {
+        ...template,
+        ...(input.recurrenceSpec ? { recurrenceSpec: input.recurrenceSpec, recurrenceRule: "SPEC" } : {}),
+        recurrenceRevision: { increment: 1 },
+      },
+    });
+    await this.prisma.client.auditLog.create({
+      data: {
+        guildId: series.guildId,
+        actorDiscordId: input.actorDiscordId,
+        action: "series.schedule_updated",
+        afterValue: JSON.parse(
+          JSON.stringify({ scope: input.scope, fromEventId: input.fromEventId ?? null, ...template, recurrenceSpec: input.recurrenceSpec ?? null }),
+        ),
+      },
+    });
+
+    let applied = 0;
+    let skippedDetached = 0;
+    if (from) {
+      const where = {
+        seriesId,
+        startAt: { gte: from.startAt, gt: now },
+        status: { notIn: ["CANCELLED" as const, "COMPLETED" as const, "IN_PROGRESS" as const] },
+      };
+      skippedDetached = await this.prisma.client.event.count({ where: { ...where, seriesDetached: true } });
+      const targets = await this.prisma.client.event.findMany({
+        where: { ...where, seriesDetached: false },
+        orderBy: { startAt: "asc" },
+        take: MAX_FOLLOWING,
+        select: { id: true, startAt: true, occurrenceKey: true, messageId: true },
+      });
+      const timeChanged =
+        input.defaultStartHour !== undefined || input.defaultStartMinute !== undefined || input.defaultDurationMinutes !== undefined;
+      const settings = timeChanged
+        ? await this.prisma.client.guildSettings.findUnique({ where: { guildId: series.guildId }, select: { defaultTimezone: true } })
+        : null;
+      const tz = (input.recurrenceSpec ?? (series.recurrenceSpec as { timezone?: string } | null))?.timezone ??
+        settings?.defaultTimezone ??
+        "America/New_York";
+
+      for (const target of targets) {
+        const body: Record<string, unknown> = { actorDiscordId: input.actorDiscordId };
+        if (input.defaultTitle !== undefined) body.title = input.defaultTitle;
+        if (input.defaultDescription !== undefined) body.description = input.defaultDescription;
+        if (input.defaultGameSystem !== undefined) body.gameSystem = input.defaultGameSystem;
+        if (input.defaultCapacity !== undefined) body.capacity = input.defaultCapacity;
+        if (timeChanged) {
+          const { year, month, day } = parseOccurrenceKey(target.occurrenceKey ?? occurrenceKeyFor(target.startAt, tz));
+          const startAt = makeDateInTimezone(year, month, day, updated.defaultStartHour, updated.defaultStartMinute, tz);
+          body.startAt = startAt.toISOString();
+          body.endAt = new Date(startAt.getTime() + updated.defaultDurationMinutes * 60_000).toISOString();
+        }
+        await this.events.update(target.id, body, { fromSeries: true, seriesRevision: updated.recurrenceRevision });
+        if (target.messageId && this.posts) {
+          await this.posts.publishEventPost(target.id, input.actorDiscordId).catch(() => undefined);
+        }
+        applied++;
+      }
+    }
+
+    return { revision: updated.recurrenceRevision, applied, skippedDetached };
+  }
+
+  /**
+   * Q02: the series' recurrence as a spec. Legacy WEEKLY rules go through the
+   * adapter; biweekly parity still comes from the persisted anchor, set once
+   * with a conditional write so concurrent first generations agree.
+   */
+  private async specFor(
+    series: {
+      id: string;
+      recurrenceRule: string;
+      recurrenceSpec: unknown;
+      recurrenceAnchorAt: Date | null;
+      defaultStartHour: number;
+      defaultStartMinute: number;
+    },
+    guildTz: string,
+    latestKey: string | null,
+    options: { dryRun?: boolean } = {},
+  ): Promise<RecurrenceSpec> {
+    if (series.recurrenceSpec) {
+      const parsed = recurrenceSpecSchema.safeParse(series.recurrenceSpec);
+      if (!parsed.success) throw new BadRequestException("This series has an invalid schedule. Edit the schedule to fix it.");
+      return parsed.data;
+    }
+    let intervalWeeks: 1 | 2;
+    let weekday: string;
+    try {
+      ({ weekday, intervalWeeks } = parseRecurrenceRule(series.recurrenceRule));
+    } catch {
+      throw new BadRequestException(`Invalid recurrence rule: ${series.recurrenceRule}`);
+    }
+    if (intervalWeeks === 1) {
+      return legacySpec(series.recurrenceRule, latestKey ?? occurrenceKeyFor(new Date(), guildTz), guildTz);
+    }
+    let anchor = series.recurrenceAnchorAt;
+    if (!anchor) {
+      const cursor = latestKey ? cursorAfterOccurrenceKey(latestKey, guildTz) : new Date();
+      const first = nextWeekdayDateInTimezone(cursor, WEEKDAY_TO_JS[weekday], guildTz);
+      const { year, month, day } = parseOccurrenceKey(occurrenceKeyFor(first, guildTz));
+      const candidate = makeDateInTimezone(year, month, day, series.defaultStartHour, series.defaultStartMinute, guildTz);
+      if (options.dryRun) return legacySpec(series.recurrenceRule, occurrenceKeyFor(candidate, guildTz), guildTz);
+      await this.prisma.client.eventSeries.updateMany({
+        where: { id: series.id, recurrenceAnchorAt: null },
+        data: { recurrenceAnchorAt: candidate },
+      });
+      const reread = await this.prisma.client.eventSeries.findUnique({
+        where: { id: series.id },
+        select: { recurrenceAnchorAt: true },
+      });
+      anchor = reread?.recurrenceAnchorAt ?? candidate;
+    }
+    return legacySpec(series.recurrenceRule, occurrenceKeyFor(anchor, guildTz), guildTz);
   }
 
   private findSlot(seriesId: string, occurrenceKey: string) {
@@ -310,8 +469,36 @@ export class EventSeriesService {
   }
 }
 
+const MAX_FOLLOWING = 60;
+
+const previewSchema = z.object({
+  guildId: z.string().min(1),
+  recurrenceSpec: recurrenceSpecSchema,
+  count: z.coerce.number().int().min(1).max(24).default(10),
+});
+
+const scheduleUpdateSchema = z
+  .object({
+    actorDiscordId: z.string().regex(/^\d{5,25}$/),
+    scope: z.enum(["TEMPLATE_ONLY", "THIS_AND_FOLLOWING"]),
+    fromEventId: z.string().min(1).optional(),
+    recurrenceSpec: recurrenceSpecSchema.optional(),
+    defaultTitle: z.string().trim().min(1).max(120).optional(),
+    defaultDescription: z.string().trim().max(2000).nullable().optional(),
+    defaultGameSystem: z.string().trim().min(1).max(80).optional(),
+    defaultCapacity: z.number().int().min(1).max(10000).nullable().optional(),
+    defaultStartHour: z.number().int().min(0).max(23).optional(),
+    defaultStartMinute: z.number().int().min(0).max(59).optional(),
+    defaultDurationMinutes: z.number().int().min(30).max(720).optional(),
+  })
+  .refine((v) => v.scope !== "THIS_AND_FOLLOWING" || Boolean(v.fromEventId), {
+    message: "Pick the occurrence the change starts from.",
+  });
+
 export type GenerateResult = {
   created: number;
+  /** Q02: the schedule has no more slots (until/count reached). */
+  ended?: boolean;
   events: Array<{ id: string; startAt: Date; occurrenceKey: string; existing: boolean }>;
 };
 

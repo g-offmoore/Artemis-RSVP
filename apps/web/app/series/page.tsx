@@ -2,21 +2,9 @@ import Link from "next/link";
 import { CalendarRange, Plus } from "lucide-react";
 import { artemisApi, EventSeriesSummary } from "../../src/lib/artemis-api";
 import { requireSession } from "../../src/lib/auth";
+import { seriesScheduleLabel } from "../../src/lib/series-schedule";
 
-const WEEKDAY_LABELS: Record<string, string> = {
-  MON: "Monday",
-  TUE: "Tuesday",
-  WED: "Wednesday",
-  THU: "Thursday",
-  FRI: "Friday",
-  SAT: "Saturday",
-  SUN: "Sunday",
-};
 
-function recurrenceLabel(rule: string) {
-  const [, day] = rule.split(":");
-  return `Every ${WEEKDAY_LABELS[day ?? ""] ?? day ?? rule}`;
-}
 
 export default async function SeriesPage() {
   const session = await requireSession();
@@ -81,7 +69,7 @@ export default async function SeriesPage() {
                     {s.id}
                   </div>
                 </td>
-                <td>{recurrenceLabel(s.recurrenceRule)}</td>
+                <td>{seriesScheduleLabel(s)}</td>
                 <td>{s.defaultGameSystem}</td>
                 <td>{s._count.events}</td>
               </tr>
