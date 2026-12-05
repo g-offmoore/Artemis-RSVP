@@ -92,10 +92,15 @@ export type EventPostInput = {
   endAt: Date | string;
   tables?: Array<{ status: string; softCap?: number | null; hardCap?: number | null }> | null;
   participants?: Array<{
+    id?: string;
     participantType: string;
     assignmentEligible?: boolean | null;
     rsvpId?: string | null;
   }> | null;
+  // Seating results. Someone whose seat is a waitlist entry is waiting for a
+  // seat, not taking one (live test 2026-12-05: a waitlisted party of 3 made
+  // the post read "3/2").
+  assignments?: Array<{ eventParticipantId: string; status: string }> | null;
   // Used to leave people on the RSVP waitlist out of the counts.
   rsvps?: Array<{ id: string; status: string }> | null;
   eventType?: EventTypeSettings | null;
@@ -124,6 +129,7 @@ export function eventPostView(event: EventPostInput): EventPostView {
   );
   const people = participants.filter((p) => p.participantType === "PRIMARY").length;
   const guests = participants.filter((p) => p.participantType === "GUEST").length;
+  const seatWaiting = waitingForSeat(event.assignments ?? [], participants);
 
   const fields: EventPostView["embed"]["fields"] = [
     { name: "When", value: discordTimeRange(event.startAt, event.endAt) },
@@ -133,9 +139,10 @@ export function eventPostView(event: EventPostInput): EventPostView {
     if (guests) going.push(`Guests: ${guests}`);
     if (w.hostsEnabled) going.push(`${w.hosts}: ${tables.length}`);
     if (waiting.size) going.push(`Waitlist: ${waiting.size}`);
+    if (w.seated && seatWaiting) going.push(`Waiting for a seat: ${seatWaiting}`);
     fields.push({ name: "Signed up", value: going.join("\n"), inline: true });
 
-    const spots = spotsLine(w, people + guests, tables, event.capacity);
+    const spots = spotsLine(w, people + guests - (w.seated ? seatWaiting : 0), tables, event.capacity);
     if (spots) fields.push({ name: w.seated ? "Seats" : "Spots", value: spots, inline: true });
   }
   const statusLabel = publicStatusLabel(event.status, w);
@@ -169,7 +176,13 @@ function spotsLine(
 ): string | null {
   if (!w.seated) return capacity ? `${Math.min(taken, capacity)}/${capacity}` : null;
   const hardCap = tables.reduce((sum, t) => sum + (t.hardCap ?? 0), 0);
-  if (hardCap) return `${taken}/${hardCap} across ${tables.length} ${tables.length === 1 ? w.group : w.groups}`;
+  if (hardCap) {
+    const where = `across ${tables.length} ${tables.length === 1 ? w.group : w.groups}`;
+    // Before seating runs, more people can sign up than there are seats. Say
+    // so instead of a count over capacity like "3/2".
+    if (taken > hardCap) return `${hardCap}/${hardCap} ${where} (${taken - hardCap} more signed up)`;
+    return `${taken}/${hardCap} ${where}`;
+  }
   return w.hostsEnabled ? `Waiting for ${w.hosts}` : null;
 }
 
@@ -604,4 +617,21 @@ export function cancelConfirmText(view: SignupView): string {
   return view.guests.length
     ? `Cancel your signup? Your guests (${view.guests.join(", ")}) will be removed too.`
     : "Cancel your signup?";
+}
+
+const SEAT_HELD = new Set(["PROJECTED_SEATED", "CONFIRMED_SEATED", "ASSIGNED"]);
+const SEAT_WAITING = new Set(["PROJECTED_WAITLISTED", "CONFIRMED_WAITLISTED", "WAITLISTED"]);
+
+/** Counted participants whose current seating result is a waitlist entry. */
+function waitingForSeat(
+  assignments: Array<{ eventParticipantId: string; status: string }>,
+  participants: Array<{ id?: string }>,
+): number {
+  const held = new Set(assignments.filter((a) => SEAT_HELD.has(a.status)).map((a) => a.eventParticipantId));
+  const waiting = new Set(
+    assignments
+      .filter((a) => SEAT_WAITING.has(a.status) && !held.has(a.eventParticipantId))
+      .map((a) => a.eventParticipantId),
+  );
+  return participants.filter((p) => p.id && waiting.has(p.id)).length;
 }

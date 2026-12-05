@@ -159,23 +159,31 @@ export class EventsController {
     return this.events.cancelRsvp(id, discordUserId);
   }
 
+  // Seat changes below refresh the public post; before the live test on
+  // 2026-12-05 it kept showing the old table count and capacity.
   @Post(":id/tables")
-  createTable(@Param("id") id: string, @Body() body: unknown) {
-    return this.events.createTable(id, body);
+  async createTable(@Param("id") id: string, @Body() body: unknown) {
+    const table = await this.events.createTable(id, body);
+    void this.discordPosts.refreshIfPosted(id);
+    return table;
   }
 
   @Post(":id/assignments/run")
-  runAssignments(
+  async runAssignments(
     @Param("id") id: string,
     @Body() body: { actorDiscordId?: string } = {},
   ) {
-    return this.events.runAssignments(id, body.actorDiscordId ?? "system");
+    const result = await this.events.runAssignments(id, body.actorDiscordId ?? "system");
+    void this.discordPosts.refreshIfPosted(id);
+    return result;
   }
 
   // Lock final assignments. Converts projected → confirmed statuses.
   @Post(":id/assignments/lock")
-  lockAssignments(@Param("id") id: string, @Body() body: unknown) {
-    return this.events.lockAssignments(id, body);
+  async lockAssignments(@Param("id") id: string, @Body() body: unknown) {
+    const result = await this.events.lockAssignments(id, body);
+    void this.discordPosts.refreshIfPosted(id);
+    return result;
   }
 
   // Handle backup DM lifecycle: pull, release, or decline.

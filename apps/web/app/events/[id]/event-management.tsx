@@ -35,10 +35,15 @@ export function EventManagement({
   assignmentLockedAt,
   roles,
   eventType,
+  currentUser,
+  hosts = [],
 }: {
   eventId: string;
   gameSystem: string;
   eventType?: EventTypeConfig;
+  currentUser: { discordUserId: string; displayName: string };
+  // Other GMs from the Ambassadors page who can be given a table.
+  hosts?: Array<{ discordUserId: string; displayName: string }>;
   messageId?: string;
   status: string;
   assignmentLockedAt?: string;
@@ -210,6 +215,17 @@ export function EventManagement({
       {w.hostsEnabled ? (
       <form className="form-grid compact" action={tableAction}>
         <input type="hidden" name="eventId" value={eventId} />
+        <label>
+          {capitalize(w.host)}
+          <select name="hostDiscordId" defaultValue={currentUser.discordUserId}>
+            <option value={currentUser.discordUserId}>Me ({currentUser.displayName})</option>
+            {hosts.map((h) => (
+              <option key={h.discordUserId} value={h.discordUserId}>
+                {h.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
         <label>
           {capitalize(w.group)} name
           <input

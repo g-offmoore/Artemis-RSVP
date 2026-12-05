@@ -549,6 +549,12 @@ export const tableCreateSchema = z
     softCap: z.coerce.number().int().min(1).max(20).default(6),
     hardCap: z.coerce.number().int().min(1).max(20).default(7),
     description: trimmedOptionalString(1000),
+    // Who is asking, when it isn't the host (staff adding a table for someone).
+    actorDiscordId: z.string().min(1).optional(),
+    // "update": the host's own form, so submitting again edits their table.
+    // "reject": staff adding a table; never overwrite a host's existing table
+    // (live test 2026-12-05: "Add a table" silently replaced one).
+    ifHostHasTable: z.enum(["update", "reject"]).default("update"),
   })
   .superRefine((input, context) => {
     if (input.hardCap < input.softCap) {

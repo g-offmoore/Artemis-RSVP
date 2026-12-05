@@ -1209,8 +1209,11 @@ export class EventsService {
       // BACKUP_DM may register a table — they are eligible to convert to active DM.
       // Only a pure PLAYER RSVP (no DM intent) conflicts with TABLE_DM registration.
       if (existingPlayerRsvp.signupRole === "PLAYER") {
+        const forSomeoneElse = input.actorDiscordId && input.actorDiscordId !== input.ambassadorDiscordId;
         throw new ForbiddenException(
-          `You're signed up as a ${wording.attendee.toLowerCase()} for this event, so you can't also be a ${wording.host}.`,
+          forSomeoneElse
+            ? `${input.ambassadorDisplayName ?? "That person"} is signed up as a ${wording.attendee.toLowerCase()} for this event, so they can't also be a ${wording.host}.`
+            : `You're signed up as a ${wording.attendee.toLowerCase()} for this event, so you can't also be a ${wording.host}.`,
         );
       }
     }
@@ -1257,6 +1260,11 @@ export class EventsService {
           status: { not: "CANCELLED" },
         },
       });
+      if (existing && input.ifHostHasTable === "reject") {
+        throw new ConflictException(
+          `${ambassador.displayName} already runs ${existing.title} at this event. Pick a different ${wording.host}.`,
+        );
+      }
       const table = existing
         ? await tx.eventTable.update({ where: { id: existing.id }, data })
         : await tx.eventTable.create({
@@ -1267,7 +1275,7 @@ export class EventsService {
         data: {
           guildId: event.guildId,
           eventId,
-          actorDiscordId: input.ambassadorDiscordId,
+          actorDiscordId: input.actorDiscordId ?? input.ambassadorDiscordId,
           action: existing ? "table.updated" : "table.created",
           afterValue: effectiveInput,
         },
