@@ -635,3 +635,416 @@ function waitingForSeat(
   );
   return participants.filter((p) => p.id && waiting.has(p.id)).length;
 }
+
+// ─── Staff "Manage event" card ──────────────────────────────────────────────
+//
+// A private (ephemeral) card staff open from the post's Apps menu, from their
+// own "My signup" panel, or with /event edit. Nothing here is ever put on the
+// public post: Discord can't hide a button on a public message from some
+// viewers, so an Edit button there would show to every member.
+
+// "mg" ids are buttons and selects on the card; "mgm" ids are its modals.
+export const MANAGE_IDS = {
+  open: (eventId: string) => `mg:open:${eventId}`,
+  home: (eventId: string) => `mg:home:${eventId}`,
+  basics: (eventId: string) => `mg:basics:${eventId}`,
+  when: (eventId: string) => `mg:when:${eventId}`,
+  reminders: (eventId: string) => `mg:remind:${eventId}`,
+  updatePost: (eventId: string) => `mg:post:${eventId}`,
+  addTable: (eventId: string) => `mg:addtable:${eventId}`,
+  pickHost: (eventId: string) => `mg:host:${eventId}`,
+  editTable: (eventId: string) => `mg:table:${eventId}`,
+  runSeating: (eventId: string) => `mg:run:${eventId}`,
+  lockSeating: (eventId: string) => `mg:lock:${eventId}`,
+  lockSeatingConfirm: (eventId: string) => `mg:lock-yes:${eventId}`,
+  cancelEvent: (eventId: string) => `mg:cancel:${eventId}`,
+  cancelEventConfirm: (eventId: string) => `mg:cancel-yes:${eventId}`,
+  // The series question carries a short token for the stored, unsaved change.
+  seriesThis: (eventId: string, token: string) => `mg:series-this:${eventId}:${token}`,
+  seriesFollowing: (eventId: string, token: string) => `mg:series-all:${eventId}:${token}`,
+  basicsModal: (eventId: string) => `mgm:basics:${eventId}`,
+  whenModal: (eventId: string) => `mgm:when:${eventId}`,
+  remindersModal: (eventId: string) => `mgm:remind:${eventId}`,
+  newTableModal: (eventId: string, hostDiscordId: string) => `mgm:table-new:${eventId}:${hostDiscordId}`,
+  tableModal: (eventId: string, tableId: string) => `mgm:table:${eventId}:${tableId}`,
+} as const;
+
+export type ManageAction =
+  | "open"
+  | "home"
+  | "basics"
+  | "when"
+  | "remind"
+  | "post"
+  | "addtable"
+  | "host"
+  | "table"
+  | "run"
+  | "lock"
+  | "lock-yes"
+  | "cancel"
+  | "cancel-yes"
+  | "series-this"
+  | "series-all";
+
+const MANAGE_ACTIONS = new Set<string>([
+  "open", "home", "basics", "when", "remind", "post", "addtable", "host", "table",
+  "run", "lock", "lock-yes", "cancel", "cancel-yes", "series-this", "series-all",
+]);
+const MANAGE_MODALS = new Set<string>(["basics", "when", "remind", "table-new", "table"]);
+
+export type ManageCustomId =
+  | { kind: "component"; action: ManageAction; eventId: string; extra: string | null }
+  | { kind: "modal"; action: "basics" | "when" | "remind" | "table-new" | "table"; eventId: string; extra: string | null };
+
+/** Reads a card or modal id; null for anything that isn't the manage card's. */
+export function parseManageCustomId(customId: string): ManageCustomId | null {
+  const [prefix, action, eventId, extra] = customId.split(":");
+  if (!action || !eventId) return null;
+  if (prefix === "mg" && MANAGE_ACTIONS.has(action)) {
+    return { kind: "component", action: action as ManageAction, eventId, extra: extra ?? null };
+  }
+  if (prefix === "mgm" && MANAGE_MODALS.has(action)) {
+    return { kind: "modal", action: action as "basics", eventId, extra: extra ?? null };
+  }
+  return null;
+}
+
+// Button ids on a public post (current and legacy) that name the event.
+const POST_EVENT_ID_PREFIXES = new Set(["join", "me", "host", "rsvp", "guest", "assignment", "dm", "backup_dm", "cancel_rsvp", "prefs"]);
+
+/** The event an Artemis post belongs to, read from its buttons. */
+export function eventIdFromPostCustomIds(customIds: Array<string | null | undefined>): string | null {
+  for (const id of customIds) {
+    if (!id) continue;
+    const [prefix, eventId] = id.split(":");
+    if (POST_EVENT_ID_PREFIXES.has(prefix) && eventId) return eventId;
+  }
+  return null;
+}
+
+/** Adds the staff-only "Manage event" row to a private panel when there's room. */
+export function withManageRow(rows: ButtonDescriptor[][], eventId: string): ButtonDescriptor[][] {
+  if (rows.length >= 5) return rows;
+  return [...rows, [{ customId: MANAGE_IDS.open(eventId), label: "Manage event", style: "secondary" }]];
+}
+
+export type ManageEventInput = {
+  id: string;
+  title: string;
+  description?: string | null;
+  imageUrl?: string | null;
+  gameSystem: string;
+  status: string;
+  guildId?: string | null;
+  channelId?: string | null;
+  messageId?: string | null;
+  startAt: Date | string;
+  endAt: Date | string;
+  seriesId?: string | null;
+  assignmentLockedAt?: Date | string | null;
+  shortageAlertHoursBefore?: number | null;
+  attendeeReminderOffsetsMinutes?: number[] | null;
+  attendeeReminderText?: string | null;
+  eventType?: EventTypeSettings | null;
+  tables?: Array<{
+    id: string;
+    title: string;
+    status: string;
+    softCap: number;
+    hardCap: number;
+    ambassadorProfile?: { discordUserId?: string | null; displayName?: string | null } | null;
+  }> | null;
+  assignments?: Array<{ status: string }> | null;
+  eligibilityRules?: Array<{
+    signupRole: string;
+    allowedDiscordRoleIds?: string[] | null;
+    requiredDiscordRoleIds?: string[] | null;
+    deniedDiscordRoleIds?: string[] | null;
+    requiresApproval?: boolean | null;
+  }> | null;
+};
+
+export type LinkDescriptor = { url: string; label: string; style: "link" };
+export type CardButton = ButtonDescriptor | LinkDescriptor;
+
+export type ManageCardView = {
+  content: string;
+  buttonRows: CardButton[][];
+  // "Edit a table…" select, shown under the buttons when there are tables.
+  tableSelect: { customId: string; placeholder: string; options: Array<{ label: string; description: string; value: string }> } | null;
+};
+
+const OPEN_TABLE = (t: { status: string }) => !["CANCELLED", "COMPLETED"].includes(t.status);
+
+export function dashboardEventUrl(webAppUrl: string | null | undefined, eventId: string): string | null {
+  if (!webAppUrl) return null;
+  return `${webAppUrl.replace(/\/+$/, "")}/events/${encodeURIComponent(eventId)}`;
+}
+
+export function manageCardView(
+  event: ManageEventInput,
+  options: { timeZone: string; webAppUrl?: string | null; notice?: string | null },
+): ManageCardView {
+  const w = wordingFor(event.eventType, event.gameSystem);
+  const id = event.id;
+  const cancelled = event.status === "CANCELLED";
+  const dashboard = dashboardEventUrl(options.webAppUrl, id);
+  const tables = (event.tables ?? []).filter(OPEN_TABLE);
+  const seating = w.hostsEnabled && w.seated;
+  const posted = Boolean(event.channelId && event.messageId);
+
+  const lines: string[] = [];
+  if (options.notice) lines.push(options.notice, "");
+  lines.push(`**Manage: ${event.title}**${cancelled ? " (cancelled)" : ""}`, "-# Only you can see this.");
+
+  lines.push("", "**Basics**", `Title: ${event.title}`);
+  lines.push(`Description: ${event.description ? truncate(event.description.replace(/\s+/g, " "), 120) : "none"}`);
+  lines.push(`Image: ${event.imageUrl ? "set" : "none"}`);
+
+  lines.push(
+    "",
+    "**When**",
+    `${discordTimestamp(event.startAt, "F")} to ${discordTimestamp(event.endAt, "t")} (${describeLocal(event.startAt, event.endAt, options.timeZone)})`,
+  );
+
+  lines.push("", "**Post**");
+  if (posted && event.guildId) {
+    lines.push(`In <#${event.channelId}>: https://discord.com/channels/${event.guildId}/${event.channelId}/${event.messageId}`);
+  } else if (posted) {
+    lines.push(`In <#${event.channelId}>.`);
+  } else {
+    lines.push(event.channelId ? `Not posted yet. Will post in <#${event.channelId}>.` : "Not posted yet.");
+  }
+
+  if (seating) {
+    lines.push("", `**${capitalize(w.groups)} & seats**`);
+    if (tables.length === 0) lines.push(`No ${w.groups} yet.`);
+    for (const t of tables.slice(0, 10)) {
+      const host = t.ambassadorProfile?.discordUserId
+        ? `<@${t.ambassadorProfile.discordUserId}>`
+        : (t.ambassadorProfile?.displayName ?? `no ${w.host}`);
+      lines.push(`• ${t.title}: ${host}, ${seatRange(t.softCap, t.hardCap)}`);
+    }
+    if (tables.length > 10) lines.push(`…and ${tables.length - 10} more.`);
+    lines.push(seatingStatus(event));
+  }
+
+  lines.push("", "**Who can sign up**", ...eligibilitySummary(event.eligibilityRules ?? [], w));
+
+  lines.push("", "**Reminders**", ...reminderSummary(event));
+
+  if (event.seriesId) {
+    lines.push(
+      "",
+      "**Series**",
+      "Part of a series. When you change the basics, Artemis asks whether later events change too. A new time applies to this event only.",
+    );
+  }
+
+  const buttonRows: CardButton[][] = [];
+  if (!cancelled) {
+    const editRow: CardButton[] = [
+      { customId: MANAGE_IDS.basics(id), label: "Edit basics", style: "primary" },
+      { customId: MANAGE_IDS.when(id), label: "Edit time", style: "primary" },
+      { customId: MANAGE_IDS.reminders(id), label: "Edit reminders", style: "secondary" },
+    ];
+    if (posted) editRow.push({ customId: MANAGE_IDS.updatePost(id), label: "Update post", style: "secondary" });
+    buttonRows.push(editRow);
+
+    if (seating) {
+      const seatRow: CardButton[] = [
+        { customId: MANAGE_IDS.addTable(id), label: `Add a ${w.group}`, style: "success" },
+      ];
+      if (!event.assignmentLockedAt && tables.length > 0) {
+        seatRow.push(
+          { customId: MANAGE_IDS.runSeating(id), label: "Run seating", style: "secondary" },
+          { customId: MANAGE_IDS.lockSeating(id), label: "Lock seating", style: "secondary" },
+        );
+      }
+      buttonRows.push(seatRow);
+    }
+  }
+
+  const footer: CardButton[] = [];
+  if (dashboard) {
+    footer.push({ url: dashboard, label: "Open in dashboard", style: "link" });
+    if (!cancelled) footer.push({ url: dashboard, label: "Who can sign up", style: "link" });
+  }
+  if (!cancelled) footer.push({ customId: MANAGE_IDS.cancelEvent(id), label: "Cancel event", style: "danger" });
+  footer.push({ customId: MANAGE_IDS.home(id), label: "Refresh", style: "secondary" });
+  buttonRows.push(footer);
+
+  const tableSelect =
+    seating && !cancelled && tables.length > 0
+      ? {
+          customId: MANAGE_IDS.editTable(id),
+          placeholder: `Edit a ${w.group}'s name or size…`,
+          options: tables.slice(0, 25).map((t) => ({
+            label: truncate(t.title, 100),
+            description: truncate(`${t.ambassadorProfile?.displayName ?? `No ${w.host}`}, ${seatRange(t.softCap, t.hardCap)}`, 100),
+            value: t.id,
+          })),
+        }
+      : null;
+
+  return { content: truncate(lines.join("\n"), 2000), buttonRows, tableSelect };
+}
+
+function seatRange(soft: number, hard: number) {
+  return soft === hard ? `${hard} seats` : `${soft} to ${hard} seats`;
+}
+
+function seatingStatus(event: ManageEventInput): string {
+  if (event.assignmentLockedAt) return `Seating locked ${discordTimestamp(event.assignmentLockedAt, "R")}. Players have their seats.`;
+  const ran = (event.assignments ?? []).some((a) => a.status.startsWith("PROJECTED"));
+  return ran ? "Seating has a draft. Players see seats once you lock it." : "Seating hasn't run yet.";
+}
+
+function eligibilitySummary(rules: NonNullable<ManageEventInput["eligibilityRules"]>, w: EventWording): string[] {
+  const label = (role: string) =>
+    role === "TABLE_DM" ? capitalize(w.hosts) : role === "BACKUP_DM" ? `Backup ${w.hosts}` : capitalize(w.attendees);
+  const mentions = (ids: string[] | null | undefined) => (ids ?? []).map((r) => `<@&${r}>`).join(", ");
+  const lines: string[] = [];
+  for (const rule of rules) {
+    const parts: string[] = [];
+    if (rule.requiredDiscordRoleIds?.length) parts.push(`must have ${mentions(rule.requiredDiscordRoleIds)}`);
+    if (rule.allowedDiscordRoleIds?.length) parts.push(`one of ${mentions(rule.allowedDiscordRoleIds)}`);
+    if (rule.deniedDiscordRoleIds?.length) parts.push(`not ${mentions(rule.deniedDiscordRoleIds)}`);
+    if (rule.requiresApproval) parts.push("needs approval");
+    if (parts.length) lines.push(`${label(rule.signupRole)}: ${parts.join("; ")}`);
+  }
+  return lines.length ? lines : ["Anyone in the server."];
+}
+
+function reminderSummary(event: ManageEventInput): string[] {
+  const offsets = event.attendeeReminderOffsetsMinutes ?? [];
+  const lines = [offsets.length ? `DM reminders: ${formatReminderOffsets(offsets)} before.` : "DM reminders: none."];
+  if (event.attendeeReminderText) lines.push(`Reminder note: ${truncate(event.attendeeReminderText, 100)}`);
+  if (event.shortageAlertHoursBefore) lines.push(`Staff alert if short of hosts: ${event.shortageAlertHoursBefore}h before.`);
+  return lines;
+}
+
+function truncate(text: string, max: number) {
+  return text.length <= max ? text : `${text.slice(0, max - 1)}…`;
+}
+
+function zonedParts(value: Date | string, timeZone: string) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).formatToParts(new Date(value));
+  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return {
+    weekday: get("weekday"),
+    month: get("month"),
+    day: get("day"),
+    year: get("year"),
+    clock: `${get("hour")}:${get("minute")}${get("dayPeriod").toLowerCase()}`,
+  };
+}
+
+function describeLocal(startAt: Date | string, endAt: Date | string, timeZone: string) {
+  const s = zonedParts(startAt, timeZone);
+  const e = zonedParts(endAt, timeZone);
+  return `${s.weekday} ${s.month} ${s.day}, ${s.clock} to ${e.clock} ${timeZone}`;
+}
+
+/**
+ * The "When" modal's starting text, in words the natural-time parser reads
+ * back to the same start and length, like "Sat Dec 12 2026 7:00pm for 4h".
+ */
+export function whenInputText(startAt: Date | string, endAt: Date | string, timeZone: string): string {
+  const s = zonedParts(startAt, timeZone);
+  const minutes = Math.round((new Date(endAt).getTime() - new Date(startAt).getTime()) / 60_000);
+  const length = minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+  return `${s.weekday} ${s.month} ${s.day} ${s.year} ${s.clock} for ${length}`;
+}
+
+/** "24h, 2h" style text for reminder offsets in minutes. */
+export function formatReminderOffsets(offsets: number[]): string {
+  return [...offsets]
+    .sort((a, b) => b - a)
+    .map((m) => (m % 1440 === 0 ? `${m / 1440}d` : m % 60 === 0 ? `${m / 60}h` : `${m}m`))
+    .join(", ");
+}
+
+export class ManageInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ManageInputError";
+  }
+}
+
+/**
+ * Reads reminder times like "24h, 2h", "1d 90m" or "none". A bare number is
+ * hours. Limits match the API's: up to 3, each 30 minutes to 7 days.
+ */
+export function parseReminderOffsets(text: string): number[] {
+  const raw = text.trim().toLowerCase();
+  if (!raw || raw === "none" || raw === "off") return [];
+  const minutes = raw
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((part) => {
+      const match = /^(\d+(?:\.\d+)?)(d|h|m)?$/.exec(part);
+      if (!match) throw new ManageInputError(`Artemis couldn't read "${part}". Use times like 24h, 2h or 30m.`);
+      const unit = match[2] ?? "h";
+      return Math.round(Number(match[1]) * (unit === "d" ? 1440 : unit === "h" ? 60 : 1));
+    });
+  const unique = [...new Set(minutes)].sort((a, b) => b - a);
+  if (unique.length > 3) throw new ManageInputError("Pick at most 3 reminder times.");
+  if (unique.some((m) => m < 30 || m > 7 * 1440)) {
+    throw new ManageInputError("Each reminder must be between 30 minutes and 7 days before the start.");
+  }
+  return unique;
+}
+
+/** Hours before start for the short-of-hosts staff alert; blank turns it off. */
+export function parseShortageHours(text: string): number | null {
+  const raw = text.trim().toLowerCase();
+  if (!raw || raw === "none" || raw === "off") return null;
+  const hours = Number(raw.replace(/h$/, ""));
+  if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+    throw new ManageInputError("The staff alert must be a whole number of hours from 1 to 168, or blank for none.");
+  }
+  return hours;
+}
+
+export type BasicsInput = { title: string; description: string; imageUrl: string };
+export type BasicsPatch = { title?: string; description?: string | null; imageUrl?: string | null };
+
+/** Only the basics that changed; blank description or image clears it. */
+export function basicsPatch(current: Pick<ManageEventInput, "title" | "description" | "imageUrl">, input: BasicsInput): BasicsPatch {
+  const patch: BasicsPatch = {};
+  const title = input.title.trim();
+  const description = input.description.trim() || null;
+  const imageUrl = input.imageUrl.trim() || null;
+  if (title && title !== current.title) patch.title = title;
+  if (description !== (current.description ?? null)) patch.description = description;
+  if (imageUrl !== (current.imageUrl ?? null)) patch.imageUrl = imageUrl;
+  return patch;
+}
+
+/** Table size from the modal: blank keeps the current value. */
+export function tableSizeInput(
+  current: { softCap: number; hardCap: number },
+  input: { softCap: string; hardCap: string },
+): { softCap: number; hardCap: number } {
+  const read = (value: string, fallback: number, name: string) => {
+    if (!value.trim()) return fallback;
+    const n = Number(value.trim());
+    if (!Number.isInteger(n) || n < 1 || n > 20) throw new ManageInputError(`${name} must be a whole number from 1 to 20.`);
+    return n;
+  };
+  const softCap = read(input.softCap, current.softCap, "Preferred size");
+  const hardCap = read(input.hardCap, Math.max(current.hardCap, softCap), "Maximum size");
+  if (hardCap < softCap) throw new ManageInputError("Maximum size must be at least the preferred size.");
+  return { softCap, hardCap };
+}

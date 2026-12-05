@@ -168,6 +168,17 @@ export class EventsController {
     return table;
   }
 
+  @Patch(":id/tables/:tableId")
+  async updateTable(
+    @Param("id") id: string,
+    @Param("tableId") tableId: string,
+    @Body() body: unknown,
+  ) {
+    const table = await this.events.updateTable(id, tableId, body);
+    void this.discordPosts.refreshIfPosted(id);
+    return table;
+  }
+
   @Post(":id/assignments/run")
   async runAssignments(
     @Param("id") id: string,
