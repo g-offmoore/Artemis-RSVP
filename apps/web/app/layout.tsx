@@ -31,6 +31,9 @@ export default async function RootLayout({
   const account = (
     <div className="account">
       <span>{session.username}</span>
+      <a href="/api/auth/add" title="Add Artemis to another Discord server you manage">
+        Add a server
+      </a>
       <a href="/api/auth/logout">Sign out</a>
     </div>
   );

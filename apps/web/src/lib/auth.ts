@@ -8,6 +8,8 @@ export type GuildMembership = {
   guildId: string;
   name: string;
   roles: string[];
+  /** Owner, Manage Server or Administrator in Discord at sign-in. */
+  managesServer: boolean;
 };
 
 export type DashboardSession = {
@@ -61,7 +63,12 @@ export function isDashboardSession(value: unknown): value is DashboardSession {
     typeof session.discordUserId === "string" &&
     typeof session.activeGuildId === "string" &&
     typeof session.isPlatformAdmin === "boolean" &&
-    Array.isArray(session.guilds)
+    Array.isArray(session.guilds) &&
+    // Sessions from before the closed-by-default gate (2026-12-05) were let in
+    // under the old open rule; send them back through sign-in once.
+    session.guilds.every(
+      (guild) => typeof guild === "object" && guild !== null && typeof (guild as GuildMembership).managesServer === "boolean",
+    )
   );
 }
 
@@ -92,9 +99,11 @@ export function activeGuildRoles(session: DashboardSession): string[] {
 }
 
 /**
- * Per-guild dashboard role gate: a user needs one of that guild's own staff/admin role
- * IDs (from GuildSettings), not a single deployment-wide allowlist — each store manages
- * its own access. An empty allowlist for a guild means any member of that guild may in.
+ * Per-guild dashboard gate. The server's owner and anyone with Manage Server or
+ * Administrator always get in, so a new server can be set up and nobody locks
+ * themselves out. Everyone else needs one of that server's staff/admin roles
+ * from Settings. With no roles picked yet, only those server managers get in:
+ * closed by default (live test 2026-12-05, finding 4).
  */
 // TODO(product-feedback): Add scoped delegated management beyond guild-wide
 // staff/admin, including owner, administrator, event manager, series/table
@@ -102,18 +111,32 @@ export function activeGuildRoles(session: DashboardSession): string[] {
 export function hasAllowedRoleForGuild(
   memberRoles: string[],
   guildSettings: { staffRoleIds?: string[]; adminRoleIds?: string[] },
+  managesServer = false,
 ) {
+  if (managesServer) return true;
   const allowed = [...(guildSettings.staffRoleIds ?? []), ...(guildSettings.adminRoleIds ?? [])];
-  return allowed.length === 0 || memberRoles.some((role) => allowed.includes(role));
+  return allowed.length > 0 && memberRoles.some((role) => allowed.includes(role));
+}
+
+/**
+ * Who may change Settings: platform admins, the server's owner and people with
+ * Manage Server, and the admin roles picked in Settings. With no admin roles
+ * picked, only the server managers.
+ */
+export function canEditSettings(session: DashboardSession, adminRoleIds: string[] | undefined): boolean {
+  const guild = activeGuild(session);
+  if (session.isPlatformAdmin || guild?.managesServer) return true;
+  const admins = adminRoleIds ?? [];
+  return admins.length > 0 && (guild?.roles ?? []).some((role) => admins.includes(role));
 }
 
 /** User-facing description of this guild's dashboard access gate, for empty states. */
 export function guildAccessMessage(guildSettings: { staffRoleIds?: string[]; adminRoleIds?: string[] } | null) {
   const allowed = [...(guildSettings?.staffRoleIds ?? []), ...(guildSettings?.adminRoleIds ?? [])];
   if (allowed.length === 0) {
-    return "All authenticated members of this guild can access dashboard and ambassador tools when no role allowlist is configured.";
+    return "Only the server owner and people with Manage Server can open the dashboard until you pick staff roles in Settings.";
   }
-  return "Dashboard and ambassador tools require one of this guild's configured staff/admin Discord roles.";
+  return "The dashboard is open to the server owner, people with Manage Server, and the staff and admin roles picked in Settings.";
 }
 
 export type DashboardGuildCandidate = {
@@ -149,6 +172,21 @@ export function dashboardGuildCandidates(
       },
     ];
   });
+}
+
+/** A `/users/@me/guilds` entry; `permissions` is the member's server-wide bits as a decimal string. */
+export type DiscordGuildEntry = { id: string; name: string; owner?: boolean; permissions?: string };
+
+/**
+ * The managed-guild list plus a server just added through "Add a server", in
+ * case the bot's own onboarding hasn't saved it yet when the user lands back.
+ */
+export function withAddedGuild(
+  managedGuilds: { guildId: string; name: string | null }[],
+  added: { id: string; name: string } | undefined,
+): { guildId: string; name: string | null }[] {
+  if (!added || managedGuilds.some((guild) => guild.guildId === added.id)) return managedGuilds;
+  return [...managedGuilds, { guildId: added.id, name: added.name }];
 }
 
 export function configuredPlatformAdminIds() {

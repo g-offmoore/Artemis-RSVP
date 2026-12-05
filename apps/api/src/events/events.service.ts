@@ -9,6 +9,7 @@ import {
 import {
   assignParticipantsToTables,
   checkEligibility,
+  mayHost,
   eligibilityRuleSchema,
   eventCreateSchema,
   eventUpdateSchema,
@@ -652,7 +653,7 @@ export class EventsService {
     checkRegistrationWindow(event);
     const guildSettings = await this.prisma.client.guildSettings.findUnique({
       where: { guildId: event.guildId },
-      select: { attendeeDmsEnabled: true },
+      select: { attendeeDmsEnabled: true, ambassadorRoleIds: true },
     });
 
     // TODO(product-feedback): RSVP inputs are fixed. Replace with configurable
@@ -668,6 +669,11 @@ export class EventsService {
     const eligibility = checkEligibility(rule, memberRoleIds);
     if (!eligibility.eligible) {
       throw new ForbiddenException(eligibility.reason);
+    }
+    if (input.signupRole === "BACKUP_DM" && !mayHost(guildSettings?.ambassadorRoleIds, memberRoleIds)) {
+      throw new ForbiddenException(
+        `Only people with one of this server's ${wording.host} roles can be a backup ${wording.host}. Ask a server admin if you should have one.`,
+      );
     }
 
     const selectedCategory = wording.usesCategories ? input.selectedCategory : ("MIXED" as const);
@@ -1194,6 +1200,20 @@ export class EventsService {
     const eligibility = checkEligibility(rule, memberRoleIds);
     if (!eligibility.eligible) {
       throw new ForbiddenException(eligibility.reason);
+    }
+    // Server-wide host roles (Settings > Ambassador roles). Staff adding a
+    // group from the dashboard (actorDiscordId set) pick the host themselves,
+    // so only self-service signups from Discord are checked.
+    if (!input.actorDiscordId) {
+      const hostRoles = await this.prisma.client.guildSettings.findUnique({
+        where: { guildId: event.guildId },
+        select: { ambassadorRoleIds: true },
+      });
+      if (!mayHost(hostRoles?.ambassadorRoleIds, memberRoleIds)) {
+        throw new ForbiddenException(
+          `Only people with one of this server's ${wording.host} roles can run a ${wording.group}. Ask a server admin if you should have one.`,
+        );
+      }
     }
 
     // Enforce DM/Player exclusivity (rules.md §4.1, §5.3, §7.2):

@@ -33,6 +33,7 @@ import {
   eventPostView,
   parseNaturalEventTime,
   capitalize,
+  mayHost,
   wordingFor,
   parseBackupDmCustomId,
   parseWaitlistOfferCustomId,
@@ -857,11 +858,24 @@ async function handleButton(interaction: Interaction & { customId: string }) {
   if (action === "dm" || action === "host") {
     // TODO(product-feedback): Host signup modals should be generated from
     // event/series configuration so each program can ask its own questions.
-    const event = await api.getEvent(eventId);
+    // Settings are read alongside the event: the form must open within
+    // Discord's 3-second window.
+    const [event, hostRoles] = await Promise.all([
+      api.getEvent(eventId),
+      hostRoleIds(interaction.guildId),
+    ]);
     const vocabulary = eventVocabulary(event);
     if (!vocabulary.hostsEnabled) {
       await interaction.reply({
         content: `This event doesn't take ${vocabulary.hostSingular} signups.`,
+        flags: MessageFlags.Ephemeral,
+      });
+      return;
+    }
+    // Say no before the form, not after it's filled in. The API checks again.
+    if (!mayHost(hostRoles, extractMemberRoleIds(interaction.member))) {
+      await interaction.reply({
+        content: `Only people with one of this server's ${vocabulary.hostSingular} roles can run a ${vocabulary.group}. Ask a server admin if you should have one.`,
         flags: MessageFlags.Ephemeral,
       });
       return;
@@ -1486,6 +1500,18 @@ async function checkEventStaff(interaction: {
     canManageServer: interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ?? false,
     settings,
   });
+}
+
+/** Settings > Ambassador roles; empty (anyone may host) if settings can't be read, as the API still checks. */
+async function hostRoleIds(guildId: string | null): Promise<string[]> {
+  if (!guildId) return [];
+  try {
+    const settings = (await api.getGuildSettings(guildId)) as { ambassadorRoleIds?: string[] };
+    return settings.ambassadorRoleIds ?? [];
+  } catch (error) {
+    logger.warn({ error, guildId }, "Host role check could not read guild settings");
+    return [];
+  }
 }
 
 function extractMemberRoleIds(member: unknown): string[] {

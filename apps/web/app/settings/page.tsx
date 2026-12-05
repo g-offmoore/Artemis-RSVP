@@ -2,7 +2,7 @@ import { artemisApi, GuildSettings, SetupCheck, WeeklyDigestSummary } from "../.
 import { SettingsForm } from "./settings-form";
 import { SetupChecklist } from "./setup-checklist";
 import { WeeklyDigests } from "./weekly-digests";
-import { activeGuildRoles, requireSession } from "../../src/lib/auth";
+import { canEditSettings, requireSession } from "../../src/lib/auth";
 
 export const metadata = { title: "Settings" };
 
@@ -20,11 +20,7 @@ export default async function SettingsPage() {
     ),
   ]);
 
-  const hasAdminRoles = (settings?.adminRoleIds?.length ?? 0) > 0;
-  const canEdit =
-    session.isPlatformAdmin ||
-    !hasAdminRoles ||
-    (settings?.adminRoleIds ?? []).some((roleId) => activeGuildRoles(session).includes(roleId));
+  const canEdit = canEditSettings(session, settings?.adminRoleIds);
   const serverName = session.guilds.find((g) => g.guildId === guildId)?.name;
 
   return (

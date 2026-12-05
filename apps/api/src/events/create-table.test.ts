@@ -4,7 +4,9 @@ import { ConflictException, ForbiddenException } from "@nestjs/common";
 // EventsService.createTable: the host's own form edits their table; staff
 // adding a table must never overwrite one (live test 2026-12-05).
 
-function makeService(opts: { existingTable?: { id: string; title: string } | null; playerRsvp?: boolean } = {}) {
+function makeService(
+  opts: { existingTable?: { id: string; title: string } | null; playerRsvp?: boolean; hostRoleIds?: string[] } = {},
+) {
   const tx = {
     eventTable: {
       findFirst: vi.fn().mockResolvedValue(opts.existingTable ?? null),
@@ -24,6 +26,9 @@ function makeService(opts: { existingTable?: { id: string; title: string } | nul
           eventType: null,
           eligibilityRules: [],
         }),
+      },
+      guildSettings: {
+        findUnique: vi.fn().mockResolvedValue({ ambassadorRoleIds: opts.hostRoleIds ?? [] }),
       },
       rSVP: {
         findUnique: vi.fn().mockResolvedValue(opts.playerRsvp ? { status: "GOING", signupRole: "PLAYER" } : null),
@@ -88,5 +93,26 @@ describe("EventsService.createTable", () => {
     });
     await expect(attempt).rejects.toThrow(ForbiddenException);
     await expect(attempt).rejects.toThrow(/Sam is signed up/);
+  });
+
+  it("refuses a self-service host without one of the server's GM roles", async () => {
+    const { prisma, tx } = makeService({ hostRoleIds: ["gm"] });
+    const svc = await build(prisma);
+    await expect(svc.createTable("ev1", { ...body, memberDiscordRoleIds: ["player"] })).rejects.toThrow(/DM roles can run a table/);
+    expect(tx.eventTable.create).not.toHaveBeenCalled();
+  });
+
+  it("lets a member with a GM role host", async () => {
+    const { prisma, tx } = makeService({ hostRoleIds: ["gm"] });
+    const svc = await build(prisma);
+    await svc.createTable("ev1", { ...body, memberDiscordRoleIds: ["gm"] });
+    expect(tx.eventTable.create).toHaveBeenCalled();
+  });
+
+  it("lets staff on the dashboard give a table to anyone", async () => {
+    const { prisma, tx } = makeService({ hostRoleIds: ["gm"] });
+    const svc = await build(prisma);
+    await svc.createTable("ev1", { ...body, actorDiscordId: "staff1", ifHostHasTable: "reject" });
+    expect(tx.eventTable.create).toHaveBeenCalled();
   });
 });

@@ -19,7 +19,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
       const settings = await artemisApi<GuildSettings>(`/api/v1/guild-settings?guildId=${encodeURIComponent(guildId)}`, {
         guildId,
       });
-      if (!hasAllowedRoleForGuild(membership?.roles ?? [], settings ?? {})) {
+      if (!hasAllowedRoleForGuild(membership?.roles ?? [], settings ?? {}, membership?.managesServer)) {
         return NextResponse.json({ error: "Forbidden" }, { status: 403 });
       }
     }

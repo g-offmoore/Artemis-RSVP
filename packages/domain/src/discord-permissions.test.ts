@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  BOT_INSTALL_PERMISSIONS,
+  MANAGE_GUILD,
   PERM,
+  managesDiscordServer,
   channelPermissions,
   guildPermissions,
   has,
@@ -82,7 +85,7 @@ describe("Discord permissions and setup checklist (Q07)", () => {
   });
 
   it("passes a ready server", () => {
-    const checks = setupChecklist(input());
+    const checks = setupChecklist(input({}, { ambassadorRoleIds: ["r-staff"] }));
     expect(checks.filter((c) => c.status !== "ok")).toEqual([
       expect.objectContaining({ id: "pins", status: "warn" }),
     ]);
@@ -101,6 +104,7 @@ describe("Discord permissions and setup checklist (Q07)", () => {
     expect(status(checks, "event-channel")).toBe("fail");
     expect(checks.find((c) => c.id === "configured-roles")!.detail).toContain("Staff: gone");
     expect(status(checks, "admin-roles")).toBe("warn");
+    expect(status(checks, "host-roles")).toBe("warn");
   });
 
   it("checks the intent, time zone, events permission and test event", () => {
@@ -143,5 +147,29 @@ describe("Discord permissions and setup checklist (Q07)", () => {
     expect(staff?.detail).toContain("Staff, Mods");
     expect(status(setupChecklist(input({ eventCommandOverrides: [{ id: G, type: 1, permission: true }] })), "staff-command")).toBe("ok");
     expect(status(setupChecklist(input()), "staff-command")).toBeUndefined();
+  });
+});
+
+describe("managesDiscordServer", () => {
+  it("lets the owner in", () => {
+    expect(managesDiscordServer({ owner: true, permissions: "0" })).toBe(true);
+  });
+  it("lets Manage Server or Administrator in", () => {
+    expect(managesDiscordServer({ permissions: String(MANAGE_GUILD) })).toBe(true);
+    expect(managesDiscordServer({ permissions: String(PERM.ADMINISTRATOR) })).toBe(true);
+  });
+  it("keeps everyone else out, including bad input", () => {
+    expect(managesDiscordServer({ permissions: String(PERM.MANAGE_EVENTS) })).toBe(false);
+    expect(managesDiscordServer({})).toBe(false);
+    expect(managesDiscordServer({ permissions: "not a number" })).toBe(false);
+  });
+});
+
+describe("BOT_INSTALL_PERMISSIONS", () => {
+  it("asks for what the setup check needs and never Administrator", () => {
+    expect(BOT_INSTALL_PERMISSIONS & PERM.ADMINISTRATOR).toBe(0n);
+    for (const bit of [PERM.SEND_MESSAGES, PERM.MANAGE_ROLES, PERM.CREATE_PRIVATE_THREADS, PERM.PIN_MESSAGES]) {
+      expect(BOT_INSTALL_PERMISSIONS & bit).toBe(bit);
+    }
   });
 });

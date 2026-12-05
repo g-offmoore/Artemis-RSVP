@@ -10,7 +10,7 @@ import {
 } from "@artemis/domain";
 import type { EventKind } from "@artemis/domain/event-kinds";
 import { artemisApi } from "../src/lib/artemis-api";
-import { requireSession } from "../src/lib/auth";
+import { canEditSettings, requireSession } from "../src/lib/auth";
 
 export type ActionState = {
   ok: boolean;
@@ -507,6 +507,14 @@ export async function updateSettingsAction(
 ): Promise<ActionState> {
   const session = await requireSession();
   const guildId = session.activeGuildId;
+
+  // The form is read-only for others, but the action is what actually saves.
+  const current = await artemisApi<{ adminRoleIds?: string[] }>(`/api/v1/guild-settings?guildId=${guildId}`, {
+    guildId,
+  }).catch(() => null);
+  if (!current || !canEditSettings(session, current.adminRoleIds)) {
+    return { ok: false, message: "Only the server owner, people with Manage Server, and admin roles can change settings." };
+  }
 
   const parseIds = (key: string) =>
     valueOf(formData, key)

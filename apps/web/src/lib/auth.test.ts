@@ -7,6 +7,8 @@ import {
   DashboardSession,
   guildAccessMessage,
   hasAllowedRoleForGuild,
+  withAddedGuild,
+  canEditSettings,
   isDashboardSession,
   isPlatformAdmin,
 } from "./auth.js";
@@ -16,8 +18,8 @@ function makeSession(overrides: Partial<DashboardSession> = {}): DashboardSessio
     discordUserId: "u1",
     username: "tester",
     guilds: [
-      { guildId: "g1", name: "Guild One", roles: ["role-staff"] },
-      { guildId: "g2", name: "Guild Two", roles: [] },
+      { guildId: "g1", name: "Guild One", roles: ["role-staff"], managesServer: false },
+      { guildId: "g2", name: "Guild Two", roles: [], managesServer: false },
     ],
     activeGuildId: "g1",
     isPlatformAdmin: false,
@@ -27,9 +29,14 @@ function makeSession(overrides: Partial<DashboardSession> = {}): DashboardSessio
 }
 
 describe("hasAllowedRoleForGuild", () => {
-  it("allows any member when the guild has no configured allowlist", () => {
-    expect(hasAllowedRoleForGuild([], {})).toBe(true);
-    expect(hasAllowedRoleForGuild(["whatever"], { staffRoleIds: [], adminRoleIds: [] })).toBe(true);
+  it("keeps members out when no roles are picked yet", () => {
+    expect(hasAllowedRoleForGuild([], {})).toBe(false);
+    expect(hasAllowedRoleForGuild(["whatever"], { staffRoleIds: [], adminRoleIds: [] })).toBe(false);
+  });
+
+  it("always lets server managers in, with or without roles picked", () => {
+    expect(hasAllowedRoleForGuild([], {}, true)).toBe(true);
+    expect(hasAllowedRoleForGuild(["role-c"], { staffRoleIds: ["role-a"] }, true)).toBe(true);
   });
 
   it("allows a member with a matching staff role", () => {
@@ -79,13 +86,13 @@ describe("activeGuild / activeGuildRoles", () => {
 });
 
 describe("guildAccessMessage", () => {
-  it("describes open access when no roles are configured", () => {
-    expect(guildAccessMessage(null)).toMatch(/all authenticated members/i);
-    expect(guildAccessMessage({ staffRoleIds: [], adminRoleIds: [] })).toMatch(/all authenticated members/i);
+  it("says only server managers get in when no roles are picked", () => {
+    expect(guildAccessMessage(null)).toMatch(/only the server owner/i);
+    expect(guildAccessMessage({ staffRoleIds: [], adminRoleIds: [] })).toMatch(/only the server owner/i);
   });
 
-  it("describes gated access when roles are configured", () => {
-    expect(guildAccessMessage({ staffRoleIds: ["r1"], adminRoleIds: [] })).toMatch(/configured staff\/admin/i);
+  it("names the picked roles when there are some", () => {
+    expect(guildAccessMessage({ staffRoleIds: ["r1"], adminRoleIds: [] })).toMatch(/staff and admin roles picked/i);
   });
 });
 
@@ -122,6 +129,10 @@ describe("isDashboardSession", () => {
 
   it("rejects a session where guilds isn't an array", () => {
     expect(isDashboardSession({ ...makeSession(), guilds: "g1" })).toBe(false);
+  });
+
+  it("rejects a session from before the closed-by-default gate", () => {
+    expect(isDashboardSession({ ...makeSession(), guilds: [{ guildId: "g1", name: "One", roles: [] }] })).toBe(false);
   });
 });
 
@@ -161,5 +172,40 @@ describe("dashboardGuildCandidates", () => {
     expect(dashboardGuildCandidates([{ guildId: "g9", name: null }], [], true)).toEqual([
       { guildId: "g9", name: "g9", isMember: false },
     ]);
+  });
+});
+
+describe("withAddedGuild", () => {
+  it("adds a just-added server the API doesn't list yet", () => {
+    expect(withAddedGuild([{ guildId: "g1", name: "One" }], { id: "g2", name: "Two" })).toEqual([
+      { guildId: "g1", name: "One" },
+      { guildId: "g2", name: "Two" },
+    ]);
+  });
+
+  it("leaves the list alone when the server is already there or nothing was added", () => {
+    const managed = [{ guildId: "g1", name: "One" }];
+    expect(withAddedGuild(managed, { id: "g1", name: "One" })).toBe(managed);
+    expect(withAddedGuild(managed, undefined)).toBe(managed);
+  });
+});
+
+describe("canEditSettings", () => {
+  const guild = (roles: string[], managesServer = false) =>
+    makeSession({ guilds: [{ guildId: "g1", name: "One", roles, managesServer }] });
+
+  it("lets server managers and platform admins edit, roles or not", () => {
+    expect(canEditSettings(guild([], true), [])).toBe(true);
+    expect(canEditSettings(guild([], true), ["admin"])).toBe(true);
+    expect(canEditSettings({ ...guild([]), isPlatformAdmin: true }, [])).toBe(true);
+  });
+
+  it("lets the picked admin roles edit", () => {
+    expect(canEditSettings(guild(["admin"]), ["admin"])).toBe(true);
+  });
+
+  it("keeps staff out, including when no admin roles are picked", () => {
+    expect(canEditSettings(guild(["role-staff"]), ["admin"])).toBe(false);
+    expect(canEditSettings(guild(["role-staff"]), [])).toBe(false);
   });
 });

@@ -20,6 +20,41 @@ export const PERM = {
 
 const ALL = (1n << 64n) - 1n;
 
+/** Manage Server, for the "who may add Artemis / open its dashboard" check. */
+export const MANAGE_GUILD = 1n << 5n;
+
+/**
+ * What the bot asks for when someone adds it to a server: exactly what the
+ * setup check looks for, nothing more (no Administrator).
+ */
+export const BOT_INSTALL_PERMISSIONS =
+  PERM.VIEW_CHANNEL |
+  PERM.SEND_MESSAGES |
+  PERM.EMBED_LINKS |
+  PERM.READ_MESSAGE_HISTORY |
+  PERM.MANAGE_ROLES |
+  PERM.MANAGE_EVENTS |
+  PERM.CREATE_PRIVATE_THREADS |
+  PERM.SEND_MESSAGES_IN_THREADS |
+  PERM.CREATE_EVENTS |
+  PERM.PIN_MESSAGES;
+
+/**
+ * True for a server's owner, or anyone with Manage Server or Administrator,
+ * from a `/users/@me/guilds` entry (`permissions` is a decimal string).
+ */
+export function managesDiscordServer(guild: { owner?: boolean; permissions?: string | null }): boolean {
+  if (guild.owner) return true;
+  if (!guild.permissions) return false;
+  let perms: bigint;
+  try {
+    perms = BigInt(guild.permissions);
+  } catch {
+    return false;
+  }
+  return Boolean(perms & PERM.ADMINISTRATOR) || Boolean(perms & MANAGE_GUILD);
+}
+
 export type DiscordRoleInfo = { id: string; name: string; position: number; permissions: string; managed?: boolean };
 export type Overwrite = { id: string; type: number; allow: string; deny: string };
 
@@ -266,7 +301,25 @@ export function setupChecklist(input: SetupInput): SetupCheck[] {
       "admin-roles",
       "Admin roles set",
       s.adminRoleIds.length > 0,
-      "No admin roles yet, so any member of this server can change settings. Pick at least one admin role.",
+      "No admin roles yet, so only the server owner and people with Manage Server can change settings. Pick an admin role to share that.",
+      "warn",
+    ),
+  );
+  checks.push(
+    check(
+      "staff-roles",
+      "Staff roles set",
+      s.staffRoleIds.length > 0 || s.adminRoleIds.length > 0,
+      "No staff roles yet, so only the server owner and people with Manage Server can open the dashboard or run /event. Pick the roles your organizers have.",
+      "warn",
+    ),
+  );
+  checks.push(
+    check(
+      "host-roles",
+      "GM roles set",
+      s.ambassadorRoleIds.length > 0,
+      "No Ambassador (GM) roles yet, so any member can sign up to run a table or be a backup GM. Pick the roles your GMs have.",
       "warn",
     ),
   );

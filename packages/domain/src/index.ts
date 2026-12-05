@@ -649,6 +649,16 @@ export type EligibilityCheckResult =
   | { eligible: true }
   | { eligible: false; reason: string; requiresApproval?: boolean };
 
+/**
+ * The server-wide host gate from Settings > Ambassador roles: with roles
+ * picked, only members holding one can host or be a backup host. With none
+ * picked, anyone can (the setup check warns about that).
+ */
+export function mayHost(ambassadorRoleIds: readonly string[] | null | undefined, memberRoleIds: readonly string[]): boolean {
+  const allowed = ambassadorRoleIds ?? [];
+  return allowed.length === 0 || memberRoleIds.some((id) => allowed.includes(id));
+}
+
 export function checkEligibility(
   rule: {
     allowedDiscordRoleIds: string[];

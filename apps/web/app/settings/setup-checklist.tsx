@@ -9,6 +9,8 @@ const FIX: Record<string, { href: string; label: string } | { note: string }> = 
   "event-channel": { href: "#defaults", label: "Pick the event channel" },
   "configured-roles": { href: "#roles", label: "Untick deleted roles" },
   "admin-roles": { href: "#roles", label: "Choose admin roles" },
+  "staff-roles": { href: "#roles", label: "Choose staff roles" },
+  "host-roles": { href: "#roles", label: "Choose GM roles" },
   "create-events": { href: "#discord-events", label: "Discord events setting" },
   pins: { note: "In Discord, give Artemis Manage Messages in the event channel." },
   "manage-roles": { note: "In Discord: Server Settings → Roles → Artemis → turn on Manage Roles." },
