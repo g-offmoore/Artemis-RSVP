@@ -91,6 +91,33 @@ export function roleChoices(guildId: string, roles: DiscordRoleInfo[], botTop: n
     }));
 }
 
+/** A slash command permission override from Server Settings → Integrations. Type 1 is a role, 2 a user, 3 a channel. */
+export type CommandOverride = { id: string; type: number; permission: boolean };
+
+/**
+ * Configured roles whose members, holding only that role, can't see the
+ * staff-only /event command. Discord hides it from anyone without Manage
+ * Events unless an Integrations override for the role (or @everyone) allows
+ * it. Pass command-level overrides merged over app-level ones.
+ */
+export function rolesWithoutStaffCommand(
+  guildId: string,
+  roles: DiscordRoleInfo[],
+  roleIds: string[],
+  overrides: CommandOverride[],
+): string[] {
+  const everyone = overrides.find((o) => o.type === 1 && o.id === guildId);
+  return [...new Set(roleIds)].filter((id) => {
+    if (!roles.some((r) => r.id === id)) return false; // deleted roles are reported separately
+    const perms = guildPermissions(guildId, roles, [id]);
+    if (has(perms, PERM.ADMINISTRATOR)) return false;
+    const own = overrides.find((o) => o.type === 1 && o.id === id);
+    if (own) return !own.permission;
+    if (everyone) return !everyone.permission;
+    return !has(perms, PERM.MANAGE_EVENTS);
+  });
+}
+
 export type CheckStatus = "ok" | "warn" | "fail";
 export type SetupCheck = { id: string; label: string; status: CheckStatus; detail?: string };
 
@@ -114,6 +141,9 @@ export type SetupInput = {
   // The default event channel as Discord reports it, or null if missing.
   eventChannel: { id: string; name: string; type: number; overwrites: Overwrite[] } | null;
   postedEvents: number;
+  // Overrides for the /event command, or null/absent if they couldn't be read
+  // (then the check is skipped rather than guessed).
+  eventCommandOverrides?: CommandOverride[] | null;
 };
 
 function check(id: string, label: string, ok: boolean, detail: string, failAs: CheckStatus = "fail"): SetupCheck {
@@ -240,6 +270,26 @@ export function setupChecklist(input: SetupInput): SetupCheck[] {
       "warn",
     ),
   );
+
+  if (input.eventCommandOverrides) {
+    const hidden = rolesWithoutStaffCommand(
+      guildId,
+      input.roles,
+      [...s.staffRoleIds, ...s.adminRoleIds],
+      input.eventCommandOverrides,
+    );
+    const names = hidden.map((id) => input.roles.find((r) => r.id === id)?.name ?? id);
+    checks.push(
+      check(
+        "staff-command",
+        "Staff can see /event",
+        hidden.length === 0,
+        `Discord hides /event from members whose only staff role is ${names.join(", ")}. ` +
+          "Give the role Manage Events in Server Settings → Roles, or allow it for /event in Server Settings → Integrations → Artemis.",
+        "warn",
+      ),
+    );
+  }
 
   checks.push(
     check(
