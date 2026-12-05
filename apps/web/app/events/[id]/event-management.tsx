@@ -149,6 +149,8 @@ export function SeatingControls({
   roles,
   eventType,
   showLock = true,
+  currentUser,
+  hosts = [],
 }: {
   eventId: string;
   gameSystem: string;
@@ -157,6 +159,9 @@ export function SeatingControls({
   assignmentLockedAt?: string;
   roles?: EventRole[];
   showLock?: boolean;
+  currentUser: { discordUserId: string; displayName: string };
+  /** Other hosts from the Hosts page who can be given a {group}. */
+  hosts?: Array<{ discordUserId: string; displayName: string }>;
 }) {
   const [tableState, tableAction, tablePending] = useActionState(createTableAction, initialState);
   const [roleRetryState, roleRetryAction, roleRetryPending] = useActionState(retryEventRoleAction, initialState);
@@ -217,6 +222,17 @@ export function SeatingControls({
           </summary>
           <form className="form-grid compact" action={tableAction}>
             <input type="hidden" name="eventId" value={eventId} />
+            <label>
+              {capitalize(w.host)}
+              <select name="hostDiscordId" defaultValue={currentUser.discordUserId}>
+                <option value={currentUser.discordUserId}>Me ({currentUser.displayName})</option>
+                {hosts.map((h) => (
+                  <option key={h.discordUserId} value={h.discordUserId}>
+                    {h.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label>
               {capitalize(w.group)} name
               <input name="title" maxLength={120} placeholder={`${w.host}'s ${w.group}`} />

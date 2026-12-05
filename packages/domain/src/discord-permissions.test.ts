@@ -5,6 +5,7 @@ import {
   guildPermissions,
   has,
   roleChoices,
+  rolesWithoutStaffCommand,
   setupChecklist,
   type SetupInput,
 } from "./discord-permissions.js";
@@ -110,5 +111,37 @@ describe("Discord permissions and setup checklist (Q07)", () => {
     expect(status(checks, "timezone")).toBe("fail");
     expect(status(checks, "create-events")).toBe("fail");
     expect(status(checks, "test-event")).toBe("warn");
+  });
+
+  it("finds staff roles that can't see the staff-only /event command", () => {
+    const withPerms = [
+      ...roles,
+      { id: "r-events", name: "Event crew", position: 2, permissions: s(PERM.MANAGE_EVENTS) },
+      { id: "r-admin", name: "Admins", position: 9, permissions: s(PERM.ADMINISTRATOR) },
+    ];
+    const ids = ["r-staff", "r-events", "r-admin", "r-gone"];
+    // No overrides: only Manage Events or Administrator can see it; deleted roles are skipped.
+    expect(rolesWithoutStaffCommand(G, withPerms, ids, [])).toEqual(["r-staff"]);
+    // An Integrations override for the role shows or hides it.
+    expect(rolesWithoutStaffCommand(G, withPerms, ids, [{ id: "r-staff", type: 1, permission: true }])).toEqual([]);
+    expect(rolesWithoutStaffCommand(G, withPerms, ids, [{ id: "r-events", type: 1, permission: false }])).toEqual([
+      "r-staff",
+      "r-events",
+    ]);
+    // An @everyone override applies to roles without their own; Administrator always sees it.
+    expect(rolesWithoutStaffCommand(G, withPerms, ids, [{ id: G, type: 1, permission: false }])).toEqual([
+      "r-staff",
+      "r-events",
+    ]);
+    expect(rolesWithoutStaffCommand(G, withPerms, ids, [{ id: G, type: 1, permission: true }])).toEqual([]);
+  });
+
+  it("warns in the checklist when a staff role can't see /event, and skips the check when overrides are unknown", () => {
+    const checks = setupChecklist(input({ eventCommandOverrides: [] }));
+    const staff = checks.find((c) => c.id === "staff-command");
+    expect(staff?.status).toBe("warn");
+    expect(staff?.detail).toContain("Staff, Mods");
+    expect(status(setupChecklist(input({ eventCommandOverrides: [{ id: G, type: 1, permission: true }] })), "staff-command")).toBe("ok");
+    expect(status(setupChecklist(input()), "staff-command")).toBeUndefined();
   });
 });

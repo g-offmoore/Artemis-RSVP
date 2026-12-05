@@ -42,6 +42,7 @@ import pino from "pino";
 import { ArtemisApi, ArtemisApiError, withGuildContext } from "./api.js";
 import { loadConfig } from "./config.js";
 import { runDiscordOpsCheck } from "./discord-ops.js";
+import { isEventStaff, STAFF_ONLY_MESSAGE, StaffRoleSettings } from "./staff-access.js";
 
 const config = loadConfig();
 const DEFAULT_EVENT_TIME_ZONE =
@@ -152,9 +153,14 @@ client.on("interactionCreate", async (interaction) => {
 });
 
 function buildCommands() {
+  // Staff-only: Discord hides /event from members without Manage Events.
+  // Admins can show it to a staff role in Server Settings → Integrations →
+  // Artemis; the setup check warns when a staff role can't see it. The bot
+  // still checks staff access on every use (staff-access.ts).
   const eventCommand = new SlashCommandBuilder()
     .setName("event")
-    .setDescription("Manage Artemis events")
+    .setDescription("Staff: create, cancel and seat events")
+    .setDefaultMemberPermissions(PermissionFlagsBits.ManageEvents)
     .addSubcommand((subcommand) =>
       subcommand
         .setName("create")
@@ -201,9 +207,6 @@ function buildCommands() {
         ),
     )
     .addSubcommand((subcommand) =>
-      subcommand.setName("list").setDescription("List upcoming events"),
-    )
-    .addSubcommand((subcommand) =>
       subcommand
         .setName("cancel")
         .setDescription("Cancel an event")
@@ -218,45 +221,13 @@ function buildCommands() {
         .addStringOption((option) =>
           option.setName("id").setDescription("Event ID").setRequired(true),
         ),
-    )
-    .addSubcommand((subcommand) =>
-      subcommand
-        .setName("table")
-        .setDescription("Sign up to host at an event")
-        .addStringOption((option) =>
-          option
-            .setName("event_id")
-            .setDescription("Event ID")
-            .setRequired(true),
-        )
-        .addStringOption((option) =>
-          option
-            .setName("type")
-            .setDescription("Table type (D&D events only)")
-            .addChoices(
-              { name: "Normal", value: "NORMAL" },
-              { name: "Heroic", value: "HEROIC" },
-              { name: "Mixed", value: "MIXED" },
-            ),
-        )
-        .addIntegerOption((option) =>
-          option
-            .setName("soft_cap")
-            .setDescription("Preferred size")
-            .setMinValue(1)
-            .setMaxValue(20),
-        )
-        .addIntegerOption((option) =>
-          option
-            .setName("hard_cap")
-            .setDescription("Maximum size")
-            .setMinValue(1)
-            .setMaxValue(20),
-        )
-        .addStringOption((option) =>
-          option.setName("title").setDescription("Name (optional)"),
-        ),
     );
+
+  // Everyone: the member-facing commands live outside /event so they stay
+  // visible when /event is hidden.
+  const eventsCommand = new SlashCommandBuilder()
+    .setName("events")
+    .setDescription("List upcoming events");
 
   const opsCommand = new SlashCommandBuilder()
     .setName("ops")
@@ -298,7 +269,7 @@ function buildCommands() {
         ),
     );
 
-  return [eventCommand.toJSON(), opsCommand.toJSON()];
+  return [eventCommand.toJSON(), eventsCommand.toJSON(), opsCommand.toJSON()];
 }
 
 /**
@@ -368,9 +339,30 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
     return;
   }
 
+  if (interaction.commandName === "events") {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    const events = await api.getEvents(requireGuildId(interaction));
+    if (!Array.isArray(events) || events.length === 0) {
+      await interaction.editReply({ content: "No upcoming events." });
+      return;
+    }
+    await interaction.editReply({
+      content: events.slice(0, 10).map(formatEventListItem).join("\n"),
+    });
+    return;
+  }
+
   if (interaction.commandName !== "event") return;
 
+  // Every /event subcommand is staff-only. Discord hides the command from
+  // members without Manage Events, but admins can show it to anyone, so the
+  // bot checks too.
   const subcommand = interaction.options.getSubcommand();
+  if (!(await checkEventStaff(interaction))) {
+    await interaction.reply({ content: STAFF_ONLY_MESSAGE, flags: MessageFlags.Ephemeral });
+    return;
+  }
+
   if (subcommand === "create") {
     const guildId = requireGuildId(interaction);
     const timeZone = await getGuildTimezone(guildId);
@@ -467,22 +459,6 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
     return;
   }
 
-  if (subcommand === "list") {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const events = await api.getEvents(
-      requireGuildId(interaction),
-    );
-    if (!Array.isArray(events) || events.length === 0) {
-      await interaction.editReply({ content: "No upcoming events." });
-      return;
-    }
-
-    await interaction.editReply({
-      content: events.slice(0, 10).map(formatEventListItem).join("\n"),
-    });
-    return;
-  }
-
   if (subcommand === "cancel") {
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const id = interaction.options.getString("id", true);
@@ -500,29 +476,6 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
     });
     return;
   }
-
-  if (subcommand === "table") {
-    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-    const eventId = interaction.options.getString("event_id", true);
-    const event = await api.getEvent(eventId);
-    const vocabulary = eventVocabulary(event);
-    const table = await api.createTable(eventId, {
-      ambassadorDiscordId: interaction.user.id,
-      ambassadorDisplayName:
-        interaction.member && "displayName" in interaction.member
-          ? interaction.member.displayName
-          : interaction.user.username,
-      title: interaction.options.getString("title") ?? undefined,
-      tableType: vocabulary.usesDndCategories
-        ? (interaction.options.getString("type") ?? "MIXED")
-        : "MIXED",
-      softCap: interaction.options.getInteger("soft_cap") ?? 6,
-      hardCap: interaction.options.getInteger("hard_cap") ?? 7,
-    });
-    await interaction.editReply({
-      content: `You're running **${table.title}** (${formatTableType(table.tableType, vocabulary)}, ${table.softCap} to ${table.hardCap} seats).`,
-    });
-  }
 }
 
 async function handleButton(interaction: Interaction & { customId: string }) {
@@ -532,6 +485,11 @@ async function handleButton(interaction: Interaction & { customId: string }) {
   // P03: confirm or discard a natural-language event preview. Only the
   // person who made the preview can confirm it (checked by the API too).
   if (action === "draft-confirm" || action === "draft-discard") {
+    // Checked again here: a role can be removed while a preview is open.
+    if (action === "draft-confirm" && !(await checkEventStaff(interaction))) {
+      await interaction.reply({ content: STAFF_ONLY_MESSAGE, flags: MessageFlags.Ephemeral });
+      return;
+    }
     await interaction.deferUpdate();
     const draftId = eventId;
     try {
@@ -1436,6 +1394,30 @@ function optionalModalValue(
 // Extracts the member's Discord role IDs for API eligibility checks.
 // Works for both GuildMember (.roles.cache Collection) and
 // APIInteractionGuildMember (.roles string[]).
+/**
+ * Staff check for create, cancel and assign (see staff-access.ts). Reads
+ * settings fresh rather than from the 5-minute cache, so a removed staff role
+ * stops working at once. If settings can't be read, only Manage Server counts.
+ */
+async function checkEventStaff(interaction: {
+  guildId: string | null;
+  member: unknown;
+  memberPermissions: { has(permission: bigint): boolean } | null;
+}): Promise<boolean> {
+  if (!interaction.guildId) return false;
+  let settings: StaffRoleSettings | null = null;
+  try {
+    settings = (await api.getGuildSettings(interaction.guildId)) as StaffRoleSettings;
+  } catch (error) {
+    logger.warn({ error, guildId: interaction.guildId }, "Staff check could not read guild settings");
+  }
+  return isEventStaff({
+    memberRoleIds: extractMemberRoleIds(interaction.member),
+    canManageServer: interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ?? false,
+    settings,
+  });
+}
+
 function extractMemberRoleIds(member: unknown): string[] {
   if (!member || typeof member !== "object") return [];
   const roles = (member as Record<string, unknown>).roles;

@@ -3,6 +3,7 @@ import {
   roleChoices,
   setupChecklist,
   topPosition,
+  type CommandOverride,
   type DiscordRoleInfo,
   type Overwrite,
   type RoleChoice,
@@ -59,6 +60,7 @@ export class GuildSetupService {
     }
 
     const postedEvents = await this.prisma.client.event.count({ where: { guildId, messageId: { not: null } } });
+    const eventCommandOverrides = app?.id ? await staffCommandOverrides(token, String(app.id), guildId) : null;
 
     return {
       checks: setupChecklist({
@@ -80,6 +82,7 @@ export class GuildSetupService {
         },
         eventChannel,
         postedEvents,
+        eventCommandOverrides,
       }),
     };
   }
@@ -97,6 +100,33 @@ export class GuildSetupService {
     } catch (err) {
       throw unavailable(err);
     }
+  }
+}
+
+/**
+ * Integrations overrides that decide who sees the staff-only /event command:
+ * the command's own overrides, then app-wide ones for targets it doesn't set.
+ * Null when the command isn't registered or Discord won't say, so the setup
+ * check is skipped rather than guessed.
+ */
+async function staffCommandOverrides(token: string, appId: string, guildId: string): Promise<CommandOverride[] | null> {
+  try {
+    const commands = (await discord(token, `/applications/${appId}/guilds/${guildId}/commands`, "GET")) as unknown as Array<{
+      id: string;
+      name: string;
+    }>;
+    const event = Array.isArray(commands) ? commands.find((c) => c.name === "event") : undefined;
+    if (!event) return null;
+    const all = (await discord(token, `/applications/${appId}/guilds/${guildId}/commands/permissions`, "GET")) as unknown as Array<{
+      id: string;
+      permissions: CommandOverride[];
+    }>;
+    const list = Array.isArray(all) ? all : [];
+    const own = list.find((p) => p.id === event.id)?.permissions ?? [];
+    const appWide = list.find((p) => p.id === appId)?.permissions ?? [];
+    return [...own, ...appWide.filter((a) => !own.some((o) => o.type === a.type && o.id === a.id))];
+  } catch {
+    return null;
   }
 }
 

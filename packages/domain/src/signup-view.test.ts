@@ -187,6 +187,44 @@ describe("eventPostView (P01)", () => {
     expect(view.embed.footer).toBe("Event ID: e1");
   });
 
+  // Live test 2026-12-05: a waitlisted party of 3 at a 2-seat table read "3/2".
+  const party = {
+    ...base,
+    tables: [{ status: "OPEN", softCap: 1, hardCap: 2 }],
+    participants: [
+      { id: "p1", participantType: "PRIMARY", assignmentEligible: true },
+      { id: "g1", participantType: "GUEST", assignmentEligible: true },
+      { id: "g2", participantType: "GUEST", assignmentEligible: true },
+    ],
+  };
+
+  it("counts people waitlisted by seating as waiting, not as taking seats", () => {
+    const view = eventPostView({
+      ...party,
+      assignments: ["p1", "g1", "g2"].map((id) => ({ eventParticipantId: id, status: "CONFIRMED_WAITLISTED" })),
+    });
+    expect(view.embed.fields.find((f) => f.name === "Signed up")!.value).toContain("Waiting for a seat: 3");
+    expect(view.embed.fields.find((f) => f.name === "Seats")!.value).toBe("0/2 across 1 table");
+  });
+
+  it("uses the current seat when someone moved from the waitlist to a table", () => {
+    const view = eventPostView({
+      ...party,
+      tables: [{ status: "OPEN", softCap: 3, hardCap: 3 }],
+      assignments: [
+        ...["p1", "g1", "g2"].map((id) => ({ eventParticipantId: id, status: "REMOVED" })),
+        ...["p1", "g1", "g2"].map((id) => ({ eventParticipantId: id, status: "CONFIRMED_SEATED" })),
+      ],
+    });
+    expect(view.embed.fields.find((f) => f.name === "Signed up")!.value).not.toContain("Waiting for a seat");
+    expect(view.embed.fields.find((f) => f.name === "Seats")!.value).toBe("3/3 across 1 table");
+  });
+
+  it("says how many more signed up than there are seats before seating runs", () => {
+    const view = eventPostView(party);
+    expect(view.embed.fields.find((f) => f.name === "Seats")!.value).toBe("2/2 across 1 table (1 more signed up)");
+  });
+
   it.each(["CANCELLED", "COMPLETED", "ARCHIVED"])("%s posts have no controls", (status) => {
     expect(eventPostView({ ...base, status }).rows).toEqual([]);
   });

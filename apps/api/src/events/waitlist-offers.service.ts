@@ -176,6 +176,11 @@ export class WaitlistOffersService {
   }
 
   /** The offered person takes the seat. Conditional: one claim per seat. */
+  async eventIdFor(offerId: string): Promise<string | null> {
+    const offer = await this.prisma.client.waitlistOffer.findUnique({ where: { id: offerId }, select: { eventId: true } });
+    return offer?.eventId ?? null;
+  }
+
   async claim(offerId: string, raw: unknown, now = new Date()): Promise<ClaimOutcome> {
     const { discordUserId } = actorSchema.parse(raw);
     const head = await this.prisma.client.waitlistOffer.findUnique({ where: { id: offerId }, select: { eventId: true } });

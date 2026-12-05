@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowUpRight, ClipboardCheck, Copy as CopyIcon, Users } from "lucide-react";
 import {
+  AmbassadorProfile,
   artemisApi,
   EventDetail,
   GuildSettings,
@@ -69,7 +70,7 @@ export default async function EventPage({
   const { id } = await params;
   const session = await requireSession();
   const guildId = session.activeGuildId;
-  const [event, settings, messageJobs, backupDmCandidates, preferences, discordStatus, waitlistOffers] = await Promise.all([
+  const [event, settings, messageJobs, backupDmCandidates, preferences, discordStatus, waitlistOffers, ambassadors] = await Promise.all([
     artemisApi<EventDetail>(`/api/v1/events/${id}`, { guildId }),
     artemisApi<GuildSettings>(
       `/api/v1/guild-settings?guildId=${guildId}`,
@@ -95,6 +96,8 @@ export default async function EventPage({
     artemisApi<SignupPreference[]>(`/api/v1/events/${id}/preferences`, { guildId }).catch(() => []),
     artemisApi<DiscordStatus>(`/api/v1/events/${id}/discord/status`, { guildId }).catch(() => null),
     artemisApi<WaitlistOfferRow[]>(`/api/v1/events/${id}/waitlist-offers`, { guildId }).catch(() => [] as WaitlistOfferRow[]),
+    // Hosts staff can pick when adding a table.
+    artemisApi<AmbassadorProfile[]>(`/api/v1/ambassadors?guildId=${guildId}`, { guildId }).catch(() => [] as AmbassadorProfile[]),
   ]);
   const eventTimeZone =
     settings?.defaultTimezone ??
@@ -299,6 +302,10 @@ export default async function EventPage({
             roles={event.roles}
             eventType={event.eventType}
             showLock={current !== "seating"}
+            currentUser={{ discordUserId: session.discordUserId, displayName: session.username }}
+            hosts={ambassadors
+              .filter((a) => a.active && a.discordUserId !== session.discordUserId)
+              .map((a) => ({ discordUserId: a.discordUserId, displayName: a.displayName }))}
           />
           {event.tables.length === 0 ? (
             <p className="empty-state">

@@ -729,6 +729,8 @@ export async function createTableAction(
 ): Promise<ActionState> {
   const session = await requireSession();
   const eventId = valueOf(formData, "eventId");
+  const hostId = valueOf(formData, "hostDiscordId") || session.discordUserId;
+  const isMe = hostId === session.discordUserId;
 
   try {
     const table = await artemisApi<{
@@ -740,8 +742,12 @@ export async function createTableAction(
       method: "POST",
       guildId: session.activeGuildId,
       body: {
-        ambassadorDiscordId: session.discordUserId,
-        ambassadorDisplayName: session.username,
+        ambassadorDiscordId: hostId,
+        // Another host keeps the name on their Ambassadors profile.
+        ambassadorDisplayName: isMe ? session.username : undefined,
+        actorDiscordId: session.discordUserId,
+        // Live test 2026-12-05: this used to replace the host's existing table.
+        ifHostHasTable: "reject",
         title: optionalValueOf(formData, "title"),
         // The form only shows a type for D&D events with Normal/Heroic signups.
         tableType: valueOf(formData, "tableType") || "MIXED",
