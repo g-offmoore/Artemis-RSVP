@@ -6,7 +6,6 @@ import {
   CalendarDays,
   CalendarRange,
   LayoutTemplate,
-  ListChecks,
   RefreshCw,
   Repeat,
   Settings2,
@@ -29,7 +28,6 @@ const GROUPS = [
   {
     label: "Server",
     links: [
-      { href: "/setup", label: "Setup", icon: ListChecks, match: (p: string) => p.startsWith("/setup") },
       { href: "/settings", label: "Settings", icon: Settings2, match: (p: string) => p.startsWith("/settings") },
       { href: "/discord-sync", label: "Discord sync", icon: RefreshCw, match: (p: string) => p.startsWith("/discord-sync") },
     ],

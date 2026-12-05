@@ -4,6 +4,7 @@ import { FormEvent, useActionState, useEffect, useRef, useState } from "react";
 import { GuildSettings, RoleChoice } from "../../src/lib/artemis-api";
 import { RoleField } from "./role-field";
 import { updateSettingsAction, ActionState } from "../actions";
+import { formatDateTime } from "../../src/lib/format";
 
 const emptyState: ActionState = { ok: false, message: "" };
 
@@ -14,11 +15,13 @@ export function SettingsForm({
   canEdit,
   currentUserId,
   guildId,
+  timeZone,
 }: {
   settings: GuildSettings | null;
   canEdit: boolean;
   currentUserId: string;
   guildId: string;
+  timeZone: string;
 }) {
   const [state, action, pending] = useActionState(updateSettingsAction, emptyState);
   const formRef = useRef<HTMLFormElement>(null);
@@ -112,18 +115,23 @@ export function SettingsForm({
   }, [state, pending]);
 
   return (
-    <form ref={formRef} action={action} onSubmit={onSubmit}>
+    <form ref={formRef} action={action} onSubmit={onSubmit} className="settings-form">
       {!canEdit && (
-        <p className="error" style={{ marginBottom: "1rem" }}>
-          Read-only mode: you are signed in as <code>{currentUserId}</code> and do not hold a configured admin role.
-          Ask a guild admin to update settings.
-        </p>
+        <div className="notice" data-tone="info">
+          <p>
+            <strong>Read only.</strong> Only people with an admin role can change settings. Ask an admin of this server.
+          </p>
+        </div>
       )}
 
-      <h2>Guild defaults</h2>
+      <section id="defaults" className="section-panel">
+      <h2>Defaults for new events</h2>
+      <div className="form-grid">
       <div className="field">
-        <label>Default Timezone</label>
+        <label htmlFor="settings-timezone">Time zone</label>
         <input
+          id="settings-timezone"
+          list="settings-timezones"
           name="defaultTimezone"
           value={timezoneValue}
           onChange={(e) => setTimezoneValue(e.target.value)}
@@ -131,13 +139,22 @@ export function SettingsForm({
           required
           readOnly={!canEdit}
         />
+        <datalist id="settings-timezones">
+          <option value="America/New_York" />
+          <option value="America/Chicago" />
+          <option value="America/Denver" />
+          <option value="America/Los_Angeles" />
+          <option value="Europe/London" />
+          <option value="UTC" />
+        </datalist>
       </div>
       <div className="field">
-        <label>Default Event Channel</label>
+        <label htmlFor="settings-channel">Event channel</label>
         {/* Hidden field always carries the value so form submission works for both picker and text fallback */}
         <input type="hidden" name="defaultEventChannelId" value={selectedChannelId} />
         {channelsLoaded && channels.length > 0 ? (
           <select
+            id="settings-channel"
             value={selectedChannelId}
             onChange={(e) => setSelectedChannelId(e.target.value)}
             required
@@ -152,20 +169,26 @@ export function SettingsForm({
           </select>
         ) : (
           <input
+            id="settings-channel"
             value={selectedChannelId}
             onChange={(e) => setSelectedChannelId(e.target.value)}
-            placeholder={channelsLoaded ? "Discord channel snowflake" : "Loading channels…"}
+            placeholder={channelsLoaded ? "Channel ID" : "Loading channels…"}
             required
             readOnly={!canEdit}
           />
         )}
       </div>
-      <h2>Role access</h2>
-      <p className="muted" style={{ marginBottom: "1rem" }}>
+      </div>
+      </section>
+
+      <section id="roles" className="section-panel">
+      <h2>Who can do what</h2>
+      <p className="muted">
         {roles
           ? "Tick the roles for each group. These roles only need to exist; Artemis does not hand them out."
           : "Paste Discord role IDs from Developer Mode: right-click role → Copy ID, then paste one per line."}
       </p>
+      <div className="role-grid">
       <RoleField name="staffRoleIds" label="Staff roles" initial={settings?.staffRoleIds ?? []} roles={roles} canEdit={canEdit} />
       <RoleField
         name="adminRoleIds"
@@ -178,10 +201,13 @@ export function SettingsForm({
       <RoleField name="ambassadorRoleIds" label="Ambassador roles" initial={settings?.ambassadorRoleIds ?? []} roles={roles} canEdit={canEdit} />
       <RoleField name="normalRoleIds" label="Regular player roles" initial={settings?.normalRoleIds ?? []} roles={roles} canEdit={canEdit} />
       <RoleField name="heroicRoleIds" label="Heroic player roles" initial={settings?.heroicRoleIds ?? []} roles={roles} canEdit={canEdit} />
+      </div>
+      </section>
 
+      <section id="player-messages" className="section-panel">
       <h2>Player messages</h2>
       <div className="field">
-        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <label className="check">
           <input
             name="attendeeDmsEnabled"
             type="checkbox"
@@ -197,10 +223,12 @@ export function SettingsForm({
           off from My signup. Table assignment messages are sent either way.
         </small>
       </div>
+      </section>
 
+      <section id="discord-events" className="section-panel">
       <h2>Discord events</h2>
       <div className="field">
-        <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+        <label className="check">
           <input
             name="nativeEventsEnabled"
             type="checkbox"
@@ -217,11 +245,15 @@ export function SettingsForm({
           Turning this off stops updates but leaves existing Discord events in place.
         </small>
       </div>
+      </section>
 
-      <h2>Operational policies</h2>
+      <section id="policies" className="section-panel">
+      <h2>Clean-up and feedback</h2>
+      <div className="form-grid">
       <div className="field">
-        <label>Temporary Role Cleanup (days, 1–90)</label>
+        <label htmlFor="settings-cleanup">Remove event roles after (days, 1–90)</label>
         <input
+          id="settings-cleanup"
           name="temporaryRoleCleanupDays"
           type="number"
           min={1}
@@ -232,8 +264,9 @@ export function SettingsForm({
         />
       </div>
       <div className="field">
-        <label>Feedback Form URL</label>
+        <label htmlFor="settings-feedback">Feedback form link</label>
         <input
+          id="settings-feedback"
           name="feedbackFormUrl"
           value={feedbackUrl}
           onChange={(e) => setFeedbackUrl(e.target.value)}
@@ -241,26 +274,38 @@ export function SettingsForm({
           readOnly={!canEdit}
         />
       </div>
+      </div>
+      </section>
 
-      {/* The server renders this in UTC and the browser in local time; the
-          mismatch threw React error #418 on every load. */}
-      <p className="muted" suppressHydrationWarning>
-        Last settings update: {settings?.updatedAt ? new Date(settings.updatedAt).toLocaleString() : "Not yet recorded"}
-        {" "}by {settings?.updatedByDiscordId ?? "unknown user"}.
-      </p>
-
-      {validationMessage && <p className="error">{validationMessage}</p>}
-      {toast && <p className={toast.type === "success" ? "success" : "error"}>{toast.message}</p>}
-
-      {toast?.type === "error" && canEdit && (
-        <button type="button" onClick={() => formRef.current?.requestSubmit()} disabled={pending}>
-          Retry save
-        </button>
-      )}
-      <button type="submit" disabled={pending || !canEdit}>
-        {pending ? "Saving…" : "Save Settings"}
-      </button>
-      {lastAttemptedAt && <p className="muted">Last save attempt: {new Date(lastAttemptedAt).toLocaleString()}</p>}
+      <div className="save-bar">
+        <div className="save-bar-status">
+          {validationMessage && <p className="form-message error">{validationMessage}</p>}
+          {toast && <p className={toast.type === "success" ? "form-message ok" : "form-message error"} role="status">{toast.message}</p>}
+          {!validationMessage && !toast ? (
+            /* Formatted in the server's zone on both server and browser, so the markup matches. */
+            <p className="muted">
+              {settings?.updatedAt
+                ? `Last saved ${formatDateTime(settings.updatedAt, timeZone)}${
+                    settings.updatedByDiscordId === currentUserId ? " by you" : ""
+                  }.`
+                : "Not saved yet."}
+            </p>
+          ) : null}
+          {lastAttemptedAt && toast?.type === "error" ? (
+            <p className="muted">Tried {formatDateTime(lastAttemptedAt, timeZone)}.</p>
+          ) : null}
+        </div>
+        <div className="page-actions">
+          {toast?.type === "error" && canEdit && (
+            <button className="button secondary" type="button" onClick={() => formRef.current?.requestSubmit()} disabled={pending}>
+              Retry save
+            </button>
+          )}
+          <button className="button" type="submit" disabled={pending || !canEdit}>
+            {pending ? "Saving…" : "Save settings"}
+          </button>
+        </div>
+      </div>
     </form>
   );
 }

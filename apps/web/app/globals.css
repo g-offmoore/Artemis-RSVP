@@ -1459,6 +1459,69 @@ legend {
   font-variant-numeric: tabular-nums;
 }
 
+/* Settings: sections with anchors, roles side by side, save bar stays in reach. */
+.settings-form {
+  margin-top: 1.5rem;
+}
+
+.settings-form .section-panel {
+  scroll-margin-top: 1rem;
+}
+
+.settings-form .section-panel > h2 {
+  margin: 0 0 0.375rem;
+  font-size: var(--text-lg);
+}
+
+.role-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  gap: 0.875rem;
+  margin-top: 0.75rem;
+}
+
+.role-grid fieldset {
+  align-content: start;
+}
+
+.save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  margin: 0 0 1.5rem;
+  padding: 0.875rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  box-shadow: var(--shadow-pop);
+}
+
+.save-bar-status p {
+  margin: 0;
+}
+
+.checklist .why + .why {
+  margin-top: 0.25rem;
+}
+
+.digest-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+#setup {
+  scroll-margin-top: 1rem;
+}
+
 .more-options {
   border: 1px solid var(--line);
   border-radius: var(--radius);
