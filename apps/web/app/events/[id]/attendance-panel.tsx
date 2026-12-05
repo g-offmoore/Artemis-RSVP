@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState } from "react";
+import { humanize } from "../../../src/lib/labels";
 import { confirmAttendanceAction, ActionState } from "../../actions";
 
 const emptyState: ActionState = { ok: false, message: "" };
@@ -24,30 +25,30 @@ export function AttendancePanel({
   isLocked: boolean;
 }) {
   const [state, action, pending] = useActionState(confirmAttendanceAction, emptyState);
-  const [expanded, setExpanded] = useState(false);
-
-  if (!isLocked) return null;
+  if (!isLocked) {
+    return (
+      <div className="empty-state-card">
+        <h3>Attendance opens after seating is locked</h3>
+        <p>Lock seating from the Seating tab. On the day, mark who came here.</p>
+      </div>
+    );
+  }
 
   return (
     <section>
-      <div style={{ display: "flex", alignItems: "center", gap: "1rem", marginBottom: "1rem" }}>
-        <h2 style={{ margin: 0 }}>Attendance</h2>
-        <button
-          className="button secondary"
-          type="button"
-          onClick={() => setExpanded((e) => !e)}
-          style={{ fontSize: "0.8rem" }}
-        >
-          {expanded ? "Collapse" : "Mark attendance"}
-        </button>
+      <div className="section-heading">
+        <div>
+          <h3>Who came?</h3>
+          <p>Everyone starts as Attended. Change the ones who didn't, then save.</p>
+        </div>
       </div>
-      {expanded && (
-        <form action={action}>
+      <form action={action}>
           <input type="hidden" name="eventId" value={eventId} />
+          <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>Participant</th>
+                <th>Name</th>
                 <th>Role</th>
                 <th>Status</th>
                 <th>Notes</th>
@@ -60,7 +61,7 @@ export function AttendancePanel({
                     <input type="hidden" name="participantId" value={p.id} />
                     {p.displayName}
                   </td>
-                  <td>{p.signupRole ?? "PLAYER"}</td>
+                  <td>{humanize(p.signupRole ?? "PLAYER")}</td>
                   <td>
                     <select
                       name={`status_${p.id}`}
@@ -74,7 +75,7 @@ export function AttendancePanel({
                       }
                     >
                       {ATTENDANCE_STATUSES.map((s) => (
-                        <option key={s} value={s}>{s}</option>
+                        <option key={s} value={s}>{s === "NO_SHOW" ? "No-show" : s === "WALK_IN" ? "Walk-in" : humanize(s)}</option>
                       ))}
                     </select>
                   </td>
@@ -89,14 +90,14 @@ export function AttendancePanel({
               ))}
             </tbody>
           </table>
+          </div>
           {state.message && (
-            <p className={state.ok ? "success" : "error"}>{state.message}</p>
+            <p className={state.ok ? "form-message ok" : "form-message error"} role="status">{state.message}</p>
           )}
           <button type="submit" disabled={pending} className="button" style={{ marginTop: "0.75rem" }}>
-            {pending ? "Saving…" : "Save Attendance"}
+            {pending ? "Saving…" : "Save attendance"}
           </button>
         </form>
-      )}
     </section>
   );
 }

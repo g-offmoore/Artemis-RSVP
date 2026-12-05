@@ -1,12 +1,22 @@
 import "./globals.css";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 import { requireSession } from "../src/lib/auth";
 import { GuildSwitcher } from "./guild-switcher";
+import { ArtemisMark } from "./ui/artemis-mark";
+import { MobileMenu, Nav } from "./ui/nav";
+import { ThemeToggle, themeBootScript } from "./ui/theme-toggle";
 
 export const metadata: Metadata = {
-  title: "Artemis",
-  description: "Store event operations dashboard",
+  title: { default: "Artemis", template: "%s · Artemis" },
+  description: "Run your Discord server's events: signups, hosts, seating and attendance.",
+};
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#e7eaee" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d1725" },
+  ],
 };
 
 export default async function RootLayout({
@@ -15,54 +25,46 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const session = await requireSession();
-  const primaryLinks = [
-    { href: "/", label: "Dashboard" },
-    { href: "/#upcoming-events", label: "Events" },
-    { href: "/calendar", label: "Calendar" },
-    { href: "/series", label: "Series" },
-    { href: "/templates", label: "Templates" },
-    { href: "/ambassadors", label: "Ambassadors" },
-    { href: "/discord-sync", label: "Discord Sync" },
-    { href: "/setup", label: "Setup" },
-    { href: "/settings", label: "Settings" },
-  ];
+  const switcher = (inputId: string) => (
+    <GuildSwitcher guilds={session.guilds} activeGuildId={session.activeGuildId} inputId={inputId} />
+  );
+  const account = (
+    <div className="account">
+      <span>{session.username}</span>
+      <a href="/api/auth/logout">Sign out</a>
+    </div>
+  );
 
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript }} />
+      </head>
       <body>
         <div className="shell">
-          <header className="topbar app-topbar">
+          <aside className="rail" aria-label="Sidebar">
             <Link className="brand" href="/">
-              Artemis
+              <ArtemisMark />
+              ARTEMIS
             </Link>
-            <div className="mobile-menu">
-              <details>
-                <summary>Menu</summary>
-                <nav className="mobile-nav">
-                  {primaryLinks.map((link) => (
-                    <Link key={link.href} href={link.href}>
-                      {link.label}
-                    </Link>
-                  ))}
-                </nav>
-              </details>
+            {switcher("server-switch")}
+            <Nav />
+            <div className="rail-foot">
+              <ThemeToggle />
+              {account}
             </div>
-            <div className="account">
-              <GuildSwitcher guilds={session.guilds} activeGuildId={session.activeGuildId} />
-              <span>{session.username}</span>
-              <a href="/api/auth/logout">Sign out</a>
-            </div>
-          </header>
-          <div className="app-frame">
-            <aside className="sidebar" aria-label="Primary navigation">
-              <nav className="sidebar-nav">
-                {primaryLinks.map((link) => (
-                  <Link key={link.href} href={link.href}>
-                    {link.label}
-                  </Link>
-                ))}
-              </nav>
-            </aside>
+          </aside>
+          <div>
+            <header className="topbar">
+              <Link className="brand" href="/" aria-label="Artemis home">
+                <ArtemisMark size={30} />
+              </Link>
+              {switcher("server-switch-mobile")}
+              <MobileMenu>
+                <ThemeToggle />
+                {account}
+              </MobileMenu>
+            </header>
             <main className="content">{children}</main>
           </div>
         </div>
