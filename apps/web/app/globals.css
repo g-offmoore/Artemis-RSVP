@@ -309,6 +309,18 @@ textarea {
   resize: vertical;
 }
 
+/* The text-input rule above made every checkbox full width and 38px tall,
+   which scattered the role pickers across the page (live test 2026-12-05). */
+input[type="checkbox"],
+input[type="radio"] {
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent, currentColor);
+}
+
 .span-all {
   grid-column: 1 / -1;
 }

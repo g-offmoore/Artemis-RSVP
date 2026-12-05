@@ -1009,9 +1009,11 @@ export const guildSettingsUpdateSchema = z.object({
   defaultEventChannelId: z
     .preprocess(emptyStringToUndefined, z.string().min(1).optional())
     .optional(),
+  // null (or "") clears it. The dashboard sends null for an empty field, and
+  // rejecting that made Settings impossible to save (live test 2026-12-05).
   feedbackFormUrl: z.preprocess(
-    emptyStringToUndefined,
-    z.string().url().optional(),
+    (v) => (typeof v === "string" && v.trim() === "" ? null : v),
+    z.string().url().nullable().optional(),
   ),
   staffRoleIds: z.array(z.string().min(1)).optional(),
   adminRoleIds: z.array(z.string().min(1)).optional(),
