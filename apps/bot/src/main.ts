@@ -42,6 +42,7 @@ import pino from "pino";
 import { ArtemisApi, ArtemisApiError, withGuildContext } from "./api.js";
 import { loadConfig } from "./config.js";
 import { runDiscordOpsCheck } from "./discord-ops.js";
+import { isEventStaff, STAFF_ONLY_MESSAGE, StaffRoleSettings } from "./staff-access.js";
 
 const config = loadConfig();
 const DEFAULT_EVENT_TIME_ZONE =
@@ -371,6 +372,14 @@ async function handleCommand(interaction: ChatInputCommandInteraction) {
   if (interaction.commandName !== "event") return;
 
   const subcommand = interaction.options.getSubcommand();
+  if (
+    (subcommand === "create" || subcommand === "cancel" || subcommand === "assign") &&
+    !(await checkEventStaff(interaction))
+  ) {
+    await interaction.reply({ content: STAFF_ONLY_MESSAGE, flags: MessageFlags.Ephemeral });
+    return;
+  }
+
   if (subcommand === "create") {
     const guildId = requireGuildId(interaction);
     const timeZone = await getGuildTimezone(guildId);
@@ -532,6 +541,11 @@ async function handleButton(interaction: Interaction & { customId: string }) {
   // P03: confirm or discard a natural-language event preview. Only the
   // person who made the preview can confirm it (checked by the API too).
   if (action === "draft-confirm" || action === "draft-discard") {
+    // Checked again here: a role can be removed while a preview is open.
+    if (action === "draft-confirm" && !(await checkEventStaff(interaction))) {
+      await interaction.reply({ content: STAFF_ONLY_MESSAGE, flags: MessageFlags.Ephemeral });
+      return;
+    }
     await interaction.deferUpdate();
     const draftId = eventId;
     try {
@@ -1436,6 +1450,30 @@ function optionalModalValue(
 // Extracts the member's Discord role IDs for API eligibility checks.
 // Works for both GuildMember (.roles.cache Collection) and
 // APIInteractionGuildMember (.roles string[]).
+/**
+ * Staff check for create, cancel and assign (see staff-access.ts). Reads
+ * settings fresh rather than from the 5-minute cache, so a removed staff role
+ * stops working at once. If settings can't be read, only Manage Server counts.
+ */
+async function checkEventStaff(interaction: {
+  guildId: string | null;
+  member: unknown;
+  memberPermissions: { has(permission: bigint): boolean } | null;
+}): Promise<boolean> {
+  if (!interaction.guildId) return false;
+  let settings: StaffRoleSettings | null = null;
+  try {
+    settings = (await api.getGuildSettings(interaction.guildId)) as StaffRoleSettings;
+  } catch (error) {
+    logger.warn({ error, guildId: interaction.guildId }, "Staff check could not read guild settings");
+  }
+  return isEventStaff({
+    memberRoleIds: extractMemberRoleIds(interaction.member),
+    canManageServer: interaction.memberPermissions?.has(PermissionFlagsBits.ManageGuild) ?? false,
+    settings,
+  });
+}
+
 function extractMemberRoleIds(member: unknown): string[] {
   if (!member || typeof member !== "object") return [];
   const roles = (member as Record<string, unknown>).roles;
