@@ -2,6 +2,7 @@
 
 import { useActionState } from "react";
 import { ActionState, schedulePublishAction, unschedulePublishAction } from "../../actions";
+import { formatDateTime } from "../../../src/lib/format";
 
 const emptyState: ActionState = { ok: false, message: "" };
 
@@ -20,7 +21,7 @@ export function PublishSchedulePanel({
   const [state, action, pending] = useActionState(schedulePublishAction, emptyState);
   const [clearState, clearAction, clearPending] = useActionState(unschedulePublishAction, emptyState);
   const when = publishAt
-    ? new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short", timeZone }).format(new Date(publishAt))
+    ? formatDateTime(publishAt, timeZone)
     : null;
 
   return (

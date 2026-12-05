@@ -11,10 +11,12 @@ const emptyState: ActionState = { ok: false, message: "" };
 
 export function TemplateList({ templates, timeZone }: { templates: EventTemplateSummary[]; timeZone: string }) {
   if (templates.length === 0) {
-    return <p className="muted">No templates yet.</p>;
+    return (
+      <p className="empty-state">No templates yet. Open an event and use Copy event to save one.</p>
+    );
   }
   return (
-    <div style={{ display: "grid", gap: "1rem" }}>
+    <div className="template-list">
       {templates.map((t) => (
         <TemplateRow key={t.id} template={t} timeZone={timeZone} />
       ))}
@@ -30,11 +32,11 @@ function TemplateRow({ template, timeZone }: { template: EventTemplateSummary; t
   const hours = template.durationMinutes / 60;
 
   return (
-    <article className="section-panel" style={{ margin: 0 }}>
+    <article className="section-panel">
       <div className="section-heading">
         <div>
-          <h2 style={{ margin: 0 }}>{template.name}</h2>
-          <p className="muted" style={{ margin: 0 }}>
+          <h2>{template.name}</h2>
+          <p>
             {EVENT_KIND_PRESETS[kind].name} · {template.gameSystem} · {Number.isInteger(hours) ? hours : hours.toFixed(1)}h
             {template.capacity ? ` · ${template.capacity} spots` : ""}
           </p>
@@ -48,8 +50,8 @@ function TemplateRow({ template, timeZone }: { template: EventTemplateSummary; t
           }}
         >
           <input type="hidden" name="templateId" value={template.id} />
-          <button className="button secondary" type="submit" disabled={delPending} title="Delete template">
-            <Trash2 size={16} />
+          <button className="button quiet small" type="submit" disabled={delPending} aria-label={`Delete template ${template.name}`}>
+            <Trash2 size={16} aria-hidden />
             Delete
           </button>
         </form>
@@ -80,8 +82,8 @@ function TemplateRow({ template, timeZone }: { template: EventTemplateSummary; t
         ) : null}
         <div className="form-actions span-all">
           <button className="button" type="submit" disabled={usePending}>
-            <CalendarPlus size={16} />
-            {usePending ? "Creating" : "Make a draft event"}
+            <CalendarPlus size={16} aria-hidden />
+            {usePending ? "Making…" : "Make a draft event"}
           </button>
           {useResult.message ? (
             <p className={useResult.ok ? "form-message ok" : "form-message error"}>{useResult.message}</p>

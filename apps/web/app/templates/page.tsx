@@ -2,6 +2,8 @@ import { artemisApi, EventTemplateSummary } from "../../src/lib/artemis-api";
 import { requireSession } from "../../src/lib/auth";
 import { TemplateList } from "./template-list";
 
+export const metadata = { title: "Templates" };
+
 export default async function TemplatesPage() {
   const session = await requireSession();
   const guildId = session.activeGuildId;
@@ -10,17 +12,17 @@ export default async function TemplatesPage() {
   }).catch(() => [] as EventTemplateSummary[]);
 
   return (
-    <section className="section-panel" aria-labelledby="templates-heading">
-      <div className="section-heading">
+    <>
+      <section className="page-title">
         <div>
-          <h1 id="templates-heading">Templates</h1>
-          <p className="muted">
-            Saved event setups. Use one to make a draft event, then check it and publish. To add a template, open an
-            event and use Copy event.
+          <h1>Templates</h1>
+          <p>
+            Saved event setups. Pick a date and time to make a draft from one, then check it and post. To save a new
+            template, open an event and use Copy event in Details &amp; settings.
           </p>
         </div>
-      </div>
+      </section>
       <TemplateList templates={templates} timeZone={process.env.ARTEMIS_EVENT_TIME_ZONE ?? "America/New_York"} />
-    </section>
+    </>
   );
 }
